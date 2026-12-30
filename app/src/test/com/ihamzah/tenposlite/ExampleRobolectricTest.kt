@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [34]) // SDK 36 Robolectric butuh Java 21; CI memakai Java 17
 class ExampleRobolectricTest {
 
   @Test
