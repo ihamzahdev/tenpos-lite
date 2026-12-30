@@ -68,10 +68,12 @@ android {
   // Tanpa pendaftaran eksplisit ini AGP build hijau tetapi tidak mengompilasi
   // kelas aplikasi ke DEX, sehingga MainActivity ClassNotFoundException saat dibuka.
   // Root srcDir adalah folder induk paket "com" agar package tetap cocok.
+  // AGP 9 built-in Kotlin hanya mengompilasi folder yang didaftarkan ke set
+  // "kotlin" (bukan "java"), jadi root paket didaftarkan ke kotlin.directories.
   sourceSets {
-    getByName("main") { java.setSrcDirs(listOf("src/main")) }
-    getByName("test") { java.setSrcDirs(listOf("src/test")) }
-    getByName("androidTest") { java.setSrcDirs(listOf("src/androidTest")) }
+    getByName("main") { kotlin.directories += "src/main" }
+    getByName("test") { kotlin.directories += "src/test" }
+    getByName("androidTest") { kotlin.directories += "src/androidTest" }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
