@@ -270,7 +270,7 @@ fun CheckoutModalDialog(
                     )
                     TextButton(
                         onClick = onClearCart,
-                        colors = androidx.compose.material3.TextButtonDefaults.textButtonColors(
+                        colors = androidx.compose.material3.ButtonDefaults.textButtonColors(
                             containerColor = StatusErrorBg,
                             contentColor = StatusError
                         ),

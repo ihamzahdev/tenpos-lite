@@ -36,7 +36,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -148,7 +147,7 @@ fun BackupRestoreDialog(
                     TextButton(
                         onClick = onDismiss,
                         enabled = !isCryptoBusy,
-                        colors = TextButtonDefaults.textButtonColors(
+                        colors = ButtonDefaults.textButtonColors(
                             containerColor = MintSoft,
                             contentColor = ForestGreen,
                             disabledContainerColor = SurfaceMuted,
@@ -381,7 +380,7 @@ fun BackupRestoreDialog(
             dismissButton = {
                 TextButton(
                     onClick = onCancelPreview,
-                    colors = TextButtonDefaults.textButtonColors(
+                    colors = ButtonDefaults.textButtonColors(
                         containerColor = MintSoft,
                         contentColor = ForestGreen
                     ),
