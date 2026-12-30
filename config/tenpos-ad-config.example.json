@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "enabled": false,
+  "mode": "none",
+  "banner": {
+    "title": "Coba Tenta untuk usaha berkembang",
+    "url": "https://tenta.biz.id/",
+    "show_on_checkout": false
+  },
+  "interstitial": {
+    "enabled": false
+  },
+  "admob": {
+    "enabled": false,
+    "app_id": "",
+    "banner_unit_id": ""
+  }
+}

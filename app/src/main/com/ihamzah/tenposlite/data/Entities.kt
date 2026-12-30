@@ -1,0 +1,456 @@
+package com.ihamzah.tenposlite.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+object ProductUnits {
+    const val PCS = "pcs"
+    const val KG = "kg"
+    const val LITER = "liter"
+    const val METER = "meter"
+    val ALL = listOf(PCS, KG, LITER, METER)
+
+    fun allowsDecimal(unit: String): Boolean = unit != PCS
+}
+
+object PaymentMethods {
+    const val TUNAI = "TUNAI"
+    const val QRIS = "QRIS"
+    const val TRANSFER = "TRANSFER"
+
+    fun label(code: String): String = when (code) {
+        TUNAI -> "Tunai"
+        QRIS -> "QRIS Statis"
+        TRANSFER -> "Transfer"
+        else -> code
+    }
+}
+
+object CashChannels {
+    const val TUNAI = "TUNAI"
+    const val NON_TUNAI = "NON_TUNAI"
+
+    fun label(code: String): String = when (code) {
+        TUNAI -> "Kas Tunai"
+        NON_TUNAI -> "QRIS / Transfer"
+        else -> code
+    }
+}
+
+object CashEntryTypes {
+    const val PENJUALAN = "PENJUALAN"
+    const val PEMASUKAN_LAIN = "PEMASUKAN_LAIN"
+    const val PENGELUARAN = "PENGELUARAN"
+    const val MUTASI_MODAL_MASUK = "MUTASI_MODAL_MASUK"
+    const val MUTASI_PRIVE = "MUTASI_PRIVE"
+    const val MUTASI_TRANSFER = "MUTASI_TRANSFER"
+    const val VOID_PEMBALIK = "VOID_PEMBALIK"
+
+    fun label(code: String): String = when (code) {
+        PENJUALAN -> "Penjualan"
+        PEMASUKAN_LAIN -> "Pemasukan Lain"
+        PENGELUARAN -> "Pengeluaran"
+        MUTASI_MODAL_MASUK -> "Modal Masuk"
+        MUTASI_PRIVE -> "Ambil Pribadi"
+        MUTASI_TRANSFER -> "Transfer Antar Kas"
+        VOID_PEMBALIK -> "Pembatalan Transaksi"
+        else -> code
+    }
+}
+
+object SaleStatuses {
+    const val PAID = "PAID"
+    const val VOID = "VOID"
+}
+
+object UserRoles {
+    const val OWNER = "OWNER"
+    const val KASIR = "KASIR"
+
+    fun label(role: String?): String = when (role) {
+        OWNER -> "Owner"
+        KASIR -> "Kasir"
+        else -> ""
+    }
+}
+
+object DiscountTypes {
+    const val PERCENT = "PERCENT"
+    const val FIXED = "FIXED"
+
+    fun label(code: String?): String = when (code) {
+        PERCENT -> "%"
+        FIXED -> "Rp"
+        else -> ""
+    }
+}
+
+object PrintMethods {
+    const val SYSTEM_PRINT = "SYSTEM_PRINT"
+    const val BLUETOOTH = "BLUETOOTH"
+    const val RAWBT = "RAWBT"
+
+    fun label(code: String): String = when (code) {
+        BLUETOOTH -> "Printer Bluetooth"
+        RAWBT -> "Aplikasi RawBT"
+        else -> "Cetak via Sistem HP"
+    }
+}
+
+object StockMovementTypes {
+    const val INITIAL = "INITIAL"
+    const val SALE = "SALE"
+    const val VOID_RETURN = "VOID_RETURN"
+    const val ADJUSTMENT = "ADJUSTMENT"
+
+    fun label(code: String): String = when (code) {
+        INITIAL -> "Stok Awal"
+        SALE -> "Penjualan"
+        VOID_RETURN -> "Batal Transaksi"
+        ADJUSTMENT -> "Koreksi Stok"
+        else -> code
+    }
+}
+
+object CoaGroups {
+    const val REVENUE = "REVENUE"
+    const val COGS = "COGS"
+    const val OPEX = "OPEX"
+
+    val ALL = listOf(REVENUE, COGS, OPEX)
+
+    fun label(code: String): String = when (code) {
+        REVENUE -> "Pendapatan"
+        COGS -> "Biaya Bahan / Modal Produk"
+        OPEX -> "Biaya Operasional"
+        else -> code
+    }
+
+    fun shortLabel(code: String): String = when (code) {
+        REVENUE -> "Pendapatan"
+        COGS -> "Biaya Bahan"
+        OPEX -> "Operasional"
+        else -> code
+    }
+}
+
+@Entity(
+    tableName = "coa_accounts",
+    indices = [Index(value = ["code"], unique = true), Index(value = ["group"])]
+)
+data class CoaAccountEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val code: String,
+    val name: String,
+    val group: String, // REVENUE, COGS, OPEX
+    val isActive: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+object DefaultCoaSeed {
+    fun accounts(now: Long = System.currentTimeMillis()): List<CoaAccountEntity> = listOf(
+        // Pendapatan (REVENUE)
+        CoaAccountEntity(code = "4-101", name = "Penjualan Produk", group = CoaGroups.REVENUE, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "4-102", name = "Pemasukan Lain-lain", group = CoaGroups.REVENUE, isActive = true, createdAt = now),
+        // HPP / Biaya Pokok (COGS)
+        CoaAccountEntity(code = "5-101", name = "Bahan Baku & Persediaan", group = CoaGroups.COGS, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "5-102", name = "Kemasan Produk", group = CoaGroups.COGS, isActive = true, createdAt = now),
+        // Beban Operasional (OPEX)
+        CoaAccountEntity(code = "6-101", name = "Gaji & Upah", group = CoaGroups.OPEX, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "6-102", name = "Listrik, Air & Internet", group = CoaGroups.OPEX, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "6-103", name = "Sewa Tempat", group = CoaGroups.OPEX, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "6-104", name = "Transportasi & Bensin", group = CoaGroups.OPEX, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "6-105", name = "Perlengkapan & Kebersihan", group = CoaGroups.OPEX, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "6-106", name = "Promosi & Iklan", group = CoaGroups.OPEX, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "6-107", name = "Pemeliharaan Peralatan", group = CoaGroups.OPEX, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "6-199", name = "Beban Lain-lain", group = CoaGroups.OPEX, isActive = true, createdAt = now)
+    )
+}
+
+@Entity(tableName = "categories")
+data class CategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "products",
+    indices = [Index(value = ["categoryId"]), Index(value = ["isActive"])]
+)
+data class ProductEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val sku: String = "",
+    val categoryId: Long,
+    val sellPrice: Long, // integer Rupiah
+    val costPrice: Long? = null, // integer Rupiah (HPP, opsional)
+    val unit: String = ProductUnits.PCS,
+    val trackStock: Boolean = true,
+    val stock: Double = 0.0,
+    val minStock: Double = 5.0,
+    val imageKey: String = "", // bundled drawable key or local path
+    val isActive: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "sales",
+    indices = [Index(value = ["invoiceNumber"], unique = true), Index(value = ["createdAt"])]
+)
+data class SaleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val invoiceNumber: String,
+    val totalAmount: Long, // integer Rupiah (total akhir setelah diskon)
+    val paidAmount: Long, // integer Rupiah
+    val changeAmount: Long, // integer Rupiah
+    val paymentMethod: String, // TUNAI, QRIS, TRANSFER
+    val status: String = SaleStatuses.PAID, // PAID, VOID
+    val voidReason: String? = null,
+    val voidedAt: Long? = null,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val subtotalAmount: Long = 0L, // integer Rupiah (sebelum diskon)
+    val discountName: String? = null,
+    val discountType: String? = null, // PERCENT or FIXED
+    val discountValue: Long = 0L,
+    val discountAmount: Long = 0L,
+    val customerName: String? = null,
+    val customerPhone: String? = null,
+    val voidApprovedBy: String? = null
+) {
+    val effectiveSubtotal: Long
+        get() = if (subtotalAmount > 0L) subtotalAmount else (totalAmount + discountAmount)
+}
+
+@Entity(
+    tableName = "sale_items",
+    indices = [Index(value = ["saleId"]), Index(value = ["productId"])]
+)
+data class SaleItemEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val saleId: Long,
+    val productId: Long,
+    val productNameSnapshot: String,
+    val unitSnapshot: String,
+    val unitPriceSnapshot: Long, // integer Rupiah
+    val unitCostSnapshot: Long?, // integer Rupiah (null if product had no HPP)
+    val qty: Double,
+    val subtotal: Long // integer Rupiah
+)
+
+@Entity(
+    tableName = "stock_movements",
+    indices = [Index(value = ["productId"]), Index(value = ["createdAt"])]
+)
+data class StockMovementEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val productId: Long,
+    val productNameSnapshot: String,
+    val type: String, // INITIAL, SALE, VOID_RETURN, ADJUSTMENT
+    val delta: Double,
+    val beforeStock: Double,
+    val afterStock: Double,
+    val reason: String,
+    val referenceId: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "expense_categories")
+data class ExpenseCategoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class ExpenseItem(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val qty: Double = 1.0,
+    val unitPrice: Long = 0L,
+    val subtotal: Long = Math.round(qty * unitPrice),
+    val coaId: Long? = null,
+    val coaCode: String? = null,
+    val coaName: String? = null
+)
+
+object ExpenseItemCodec {
+    fun encode(items: List<ExpenseItem>): String? {
+        if (items.isEmpty()) return null
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("name", item.name)
+                    put("qty", item.qty)
+                    put("unitPrice", item.unitPrice)
+                    put("subtotal", item.subtotal)
+                    put("coaId", item.coaId ?: JSONObject.NULL)
+                    put("coaCode", item.coaCode ?: JSONObject.NULL)
+                    put("coaName", item.coaName ?: JSONObject.NULL)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun decode(json: String?): List<ExpenseItem> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            val result = mutableListOf<ExpenseItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val qty = obj.optDouble("qty", 1.0)
+                val unitPrice = obj.optLong("unitPrice", 0L)
+                val subtotal = if (obj.has("subtotal")) obj.optLong("subtotal", Math.round(qty * unitPrice)) else Math.round(qty * unitPrice)
+                val coaId = if (!obj.has("coaId") || obj.isNull("coaId")) null else obj.optLong("coaId")
+                val coaCode = if (!obj.has("coaCode") || obj.isNull("coaCode")) null else obj.optString("coaCode").takeIf { it.isNotBlank() }
+                val coaName = if (!obj.has("coaName") || obj.isNull("coaName")) null else obj.optString("coaName").takeIf { it.isNotBlank() }
+                result.add(
+                    ExpenseItem(
+                        id = obj.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        name = obj.optString("name"),
+                        qty = qty,
+                        unitPrice = unitPrice,
+                        subtotal = subtotal,
+                        coaId = coaId,
+                        coaCode = coaCode,
+                        coaName = coaName
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+}
+
+@Entity(
+    tableName = "expenses",
+    indices = [Index(value = ["categoryId"]), Index(value = ["createdAt"])]
+)
+data class ExpenseEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val amount: Long, // integer Rupiah
+    val categoryId: Long,
+    val categoryNameSnapshot: String,
+    val channel: String = CashChannels.TUNAI, // TUNAI or NON_TUNAI
+    val merchantName: String = "",
+    val note: String = "",
+    val receiptImagePath: String? = null,
+    val rawOcrText: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val itemsJson: String? = null
+) {
+    val items: List<ExpenseItem>
+        get() = ExpenseItemCodec.decode(itemsJson)
+}
+
+@Entity(
+    tableName = "cash_entries",
+    indices = [Index(value = ["createdAt"]), Index(value = ["channel"])]
+)
+data class CashEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val type: String, // PENJUALAN, PEMASUKAN_LAIN, PENGELUARAN, MUTASI_MODAL_MASUK, MUTASI_PRIVE, MUTASI_TRANSFER, VOID_PEMBALIK
+    val direction: String, // IN or OUT
+    val channel: String, // TUNAI or NON_TUNAI
+    val amount: Long, // positive integer Rupiah
+    val description: String,
+    val referenceId: String? = null,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "store_settings")
+data class StoreSettingsEntity(
+    @PrimaryKey val id: Int = 1,
+    val storeName: String = "TenPOS Store",
+    val storeAddress: String = "Jl. Merdeka No. 10, Bandung",
+    val storePhone: String = "0812-3456-7890",
+    val receiptFooter: String = "Terima kasih sudah berbelanja!",
+    val showLogoOnReceipt: Boolean = true,
+    val autoPrintReceipt: Boolean = false,
+    val qrisImagePath: String? = null,
+    val bankName: String = "BCA",
+    val bankAccountNumber: String = "1234567890",
+    val bankAccountHolder: String = "TenPOS Store",
+    val allowNegativeStock: Boolean = false,
+    val paperWidthMm: Int = 58, // 58 or 80
+    val pinHash: String? = null, // salted SHA-256 hex
+    val pinSalt: String? = null,
+    val cashReconciledDiff: Long = 0L, // optional manual selisih kas recorded
+    val autoOpenWhatsAppAfterSale: Boolean = false,
+    val storeLogoPath: String? = null,
+    val printMethod: String = PrintMethods.SYSTEM_PRINT,
+    val lastPrinterName: String? = null,
+    val lastPrinterAddress: String? = null,
+    val ownerPinHash: String? = null,
+    val ownerPinSalt: String? = null,
+    val cashierPinHash: String? = null,
+    val cashierPinSalt: String? = null,
+    val requirePinLoginOnLaunch: Boolean = true
+)
+
+@Entity(
+    tableName = "promos",
+    indices = [Index(value = ["isActive"]), Index(value = ["code"])]
+)
+data class PromoEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val code: String = "",
+    val discountType: String = DiscountTypes.PERCENT, // PERCENT or FIXED
+    val discountValue: Long = 0L,
+    val minPurchase: Long = 0L,
+    val isActive: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "customers",
+    indices = [Index(value = ["name"]), Index(value = ["phone"])]
+)
+data class CustomerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val phone: String, // normalized WA format (e.g. 62812xxxx)
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class AppliedDiscount(
+    val name: String,
+    val type: String, // PERCENT or FIXED
+    val value: Long,
+    val amount: Long
+)
+
+@Entity(tableName = "backup_history")
+data class BackupHistoryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val fileName: String,
+    val action: String, // BACKUP or RESTORE
+    val recordCount: Int,
+    val checksumShort: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class SaleWithItems(
+    val sale: SaleEntity,
+    val items: List<SaleItemEntity>
+)
+
+data class CartItem(
+    val product: ProductEntity,
+    val qty: Double
+) {
+    val subtotal: Long
+        get() = Math.round(product.sellPrice * qty)
+}
