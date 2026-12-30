@@ -34,6 +34,13 @@
             </intent-filter>
         </activity>
 
+        <!-- OCR unbundled: model diunduh Google Play Services saat pertama
+             dipakai (butuh internet sekali), sesudah itu jalan di perangkat.
+             Input manual tetap tersedia bila model belum terunduh. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -19,3 +19,12 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# R8 release (HP lama): jaga stack trace tetap bisa dibaca.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+
+# ML Kit unbundled / Play Services membawa consumer rules sendiri;
+# dontwarn mencegah build release gagal karena referensi opsionalnya.
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**

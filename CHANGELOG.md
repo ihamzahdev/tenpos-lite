@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1 (belum dirilis)
+- Target perangkat ringan: minimum Android 10, dioptimalkan untuk HP lama RAM 2 GB. `versionCode` naik ke 3.
+- Logo splash/login diganti vector ringan; PNG 2048x2048 (3,3 MB) dihapus karena berisiko membengkak saat di-decode di HP RAM kecil (tersangka crash startup di Samsung A04 Android 14, belum terbukti tanpa stack trace).
+- Layar awal hanya membaca pengaturan toko; data kasir lengkap, dashboard, dan laporan baru dimuat setelah login. Splash tidak lagi menahan 900 ms.
+- OCR memakai ML Kit unbundled Play Services agar APK jauh lebih kecil; model diunduh sekali saat pertama memakai OCR, input manual tetap tersedia.
+- Release memakai R8 minify + shrink resources; tooling preview Compose hanya untuk debug.
+- Test startup Robolectric Android 10 dan Android 14 membuktikan onboarding tampil di instal bersih.
+
 ## 1.1 (belum dirilis)
 - Perbaikan blocker rilis: CI memakai package Android SDK yang benar dan jalan juga untuk Pull Request; workflow rilis signed terpisah dan gagal keras bila secret/APK tidak ada.
 - Instalasi baru mulai kosong lewat onboarding; tidak ada PIN bawaan, produk contoh, atau rekening contoh otomatis. Instalasi lama wajib mengganti PIN sekali setelah upgrade, data usaha tetap utuh.

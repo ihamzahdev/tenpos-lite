@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Logo vector ringan pengganti PNG 2048x2048 (3,3 MB). Bitmap besar di
+     folder drawable biasa bisa membengkak saat di-decode dan diskalakan
+     density di HP RAM kecil, padahal tampil hanya 40-76dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="76dp"
+    android:height="76dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0C5643"
+        android:pathData="M24,2h60a22,22 0,0 1,22 22v60a22,22 0,0 1,-22 22h-60a22,22 0,0 1,-22 -22v-60a22,22 0,0 1,22 -22z" />
+    <path
+        android:fillColor="#FFF8EE"
+        android:pathData="M33,26h42a9,9 0,0 1,0 18h-42a9,9 0,0 1,0 -18z" />
+    <path
+        android:fillColor="#FFF8EE"
+        android:pathData="M54,49m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path
+        android:fillColor="#F59A4B"
+        android:pathData="M54,69m-8.5,0a8.5,8.5 0,1 1,17 0a8.5,8.5 0,1 1,-17 0" />
+    <path
+        android:fillColor="#FFF8EE"
+        android:pathData="M36,86h3v9h7v3h-10zM49,86h3v12h-3zM55,86h11v3h-4v9h-3v-9h-4zM69,86h10v3h-7v2h6v3h-6v1h7v3h-10z" />
+</vector>

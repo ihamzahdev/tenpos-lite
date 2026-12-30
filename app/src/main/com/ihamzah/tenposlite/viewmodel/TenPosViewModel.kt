@@ -342,6 +342,12 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent = _toastEvent.asSharedFlow()
 
+    // Pengaturan toko saja untuk gerbang onboarding/login. Layar awal tidak
+    // perlu menarik semua tabel, dashboard, dan laporan sebelum pengguna
+    // masuk; itu penting di HP lama RAM 2 GB.
+    val storeSettingsState: StateFlow<StoreSettingsEntity?> = repo.storeSettings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
     val coreData: StateFlow<TenPosCoreData> = combine(
         combine(repo.categories, repo.products, repo.sales, repo.saleItems, repo.stockMovements) { c, p, s, si, sm ->
             listOf(c, p, s, si, sm)
