@@ -5,7 +5,6 @@ import android.os.Looper
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
-import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.ihamzah.tenposlite.data.AccountModes
 import com.ihamzah.tenposlite.data.BackupPayloadData
@@ -59,6 +58,7 @@ class FeedbackRegressionTest {
 
     @After
     fun tearDown() {
+        idleMain()
         database.close()
     }
 
@@ -67,7 +67,7 @@ class FeedbackRegressionTest {
     }
 
     private fun waitUntil(description: String, condition: () -> Boolean) {
-        repeat(200) {
+        repeat(1_000) {
             idleMain()
             if (condition()) return
             Thread.sleep(10)
@@ -117,6 +117,9 @@ class FeedbackRegressionTest {
         assertNull(afterRestart.currentUserRole.value)
         assertTrue(afterRestart.loginAsOwner("1234"))
         assertEquals(UserRoles.OWNER, afterRestart.currentUserRole.value)
+        waitUntil("lockout login benar tersimpan") {
+            (settingsFromDb()?.ownerPinFailedAttempts ?: -1) == 0
+        }
     }
 
     @Test
@@ -157,6 +160,9 @@ class FeedbackRegressionTest {
 
         // PIN benar tetap bisa masuk setelah satu kali salah.
         assertTrue(afterRestart.loginAsOwner("1111"))
+        waitUntil("lockout reset setelah login benar") {
+            (settingsFromDb()?.ownerPinFailedAttempts ?: -1) == 0
+        }
     }
 
     @Test
@@ -185,7 +191,8 @@ class FeedbackRegressionTest {
         }
         assertTrue(viewModel.completeRequiredPinChange("1234", null))
         waitUntil("PIN baru tersimpan") {
-            settingsFromDb()?.ownerPinHash != null
+            settingsFromDb()?.ownerPinHash != null &&
+                viewModel.currentUserRole.value == UserRoles.OWNER
         }
 
         val saved = settingsFromDb()!!
@@ -218,7 +225,12 @@ class FeedbackRegressionTest {
                     newVersion: Int
                 ) = Unit
             }
-            val helper = FrameworkSQLiteOpenHelperFactory().create(
+            // Factory framework adalah dependensi runtime Room, bukan API
+            // compile test; ambil lewat refleksi agar test tetap terkompilasi.
+            val factory = Class.forName(
+                "androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory"
+            ).getDeclaredConstructor().newInstance() as SupportSQLiteOpenHelper.Factory
+            val helper = factory.create(
                 SupportSQLiteOpenHelper.Configuration.builder(context)
                     .name(null)
                     .callback(callback)
