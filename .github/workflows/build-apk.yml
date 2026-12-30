@@ -17,12 +17,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK
         run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          command -v sdkmanager
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
+          sdkmanager --install 'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
       - name: Unit tests
         run: bash ./gradlew :app:testDebugUnitTest --stacktrace
       - name: Debug APK (uji coba, tidak untuk distribusi final)
