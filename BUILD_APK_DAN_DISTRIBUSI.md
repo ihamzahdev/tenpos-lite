@@ -9,7 +9,7 @@
 
 ## 2. Build otomatis GitHub Actions
 1. Buat repository Public dan upload source setelah memeriksa tidak ada rahasia di file maupun riwayat commit (folder `app`, `gradle`, `.github`, `gradlew`, file Gradle).
-2. Jalankan Actions → `Build TenPOS Lite APK` → `Run workflow` untuk memeriksa compile & mengunduh APK debug.
+2. CI biasa: Actions → `CI TenPOS Lite` (jalan pada push ke `main`, Pull Request ke `main`, atau manual). CI menjalankan unit test + APK debug untuk uji internal, bukan distribusi.
 3. Untuk rilis publik, buat keystore satu kali di mesin aman dengan Java JDK:
    `keytool -genkeypair -v -keystore tenpos-release.jks -alias tenpos -keyalg RSA -keysize 3072 -validity 10000`
 4. Di GitHub Settings → Secrets and variables → Actions → New repository secret, tambah:
@@ -17,8 +17,8 @@
    - `TENPOS_STORE_PASSWORD`: sandi keystore
    - `TENPOS_KEY_ALIAS`: `tenpos`
    - `TENPOS_KEY_PASSWORD`: sandi private key
-5. Jalankan workflow manual; download artifact `TenPOS-Lite-release-signed`; ekstrak lalu pasang `app-release.apk` di HP.
-6. Periksa signature & package: `apksigner verify --verbose app-release.apk` dan `aapt dump badging app-release.apk` (bila Android SDK terpasang).
+5. Rilis signed memakai workflow terpisah `Release TenPOS Lite (signed APK)`: jalankan manual dari tab Actions, atau dorong tag versi yang cocok dengan `versionName` (misalnya `v1.1`). Workflow ini **gagal** bila secret belum lengkap atau APK signed tidak terbentuk; tidak ada lagi status hijau tanpa APK.
+6. Unduh artifact `TenPOS-Lite-release-signed`. Isinya APK berversi (misalnya `tenpos-lite-1.1.apk`) dan file `.sha256`. Workflow sudah memverifikasi signature (apksigner), package, versionCode, versionName, ukuran, dan SHA-256 di ringkasan run. Simpan APK yang sama persis untuk diuji di HP dan dibagikan; artifact Actions punya masa simpan, jadi arsipkan salinan rilis di tempat yang dikendalikan (misalnya GitHub Release dari tag yang sama).
 7. Untuk update berikutnya, tingkatkan `versionCode` di `app/build.gradle.kts`, jangan ubah applicationId dan signing key.
 
 **Keystore harus dibackup di tempat aman di luar repo.** Jika hilang, pengguna APK sideload tidak dapat memasang upgrade dengan data lama secara normal.

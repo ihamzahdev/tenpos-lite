@@ -82,7 +82,8 @@ import com.ihamzah.tenposlite.ui.theme.TextSecondary
 fun LoginPinScreen(
     storeName: String,
     onLoginOwner: (String) -> Boolean,
-    onLoginKasir: (String) -> Boolean
+    onLoginKasir: (String) -> Boolean,
+    pinError: String? = null
 ) {
     var selectedRole by remember { mutableStateOf<String?>(null) }
     var pinInput by remember { mutableStateOf("") }
@@ -101,7 +102,7 @@ fun LoginPinScreen(
         if (pin.length < 4) return
         val ok = if (role == UserRoles.OWNER) onLoginOwner(pin) else onLoginKasir(pin)
         if (!ok) {
-            errorMessage = if (role == UserRoles.OWNER) {
+            errorMessage = pinError ?: if (role == UserRoles.OWNER) {
                 "PIN Owner salah. Silakan coba lagi."
             } else {
                 "PIN Kasir salah. Silakan coba lagi."
@@ -270,7 +271,7 @@ fun LoginPinScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = errorMessage.orEmpty(),
+                                    text = pinError ?: errorMessage.orEmpty(),
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = StatusError,
                                     textAlign = TextAlign.Center,

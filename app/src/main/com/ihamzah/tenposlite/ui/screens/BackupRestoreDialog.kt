@@ -1,5 +1,6 @@
 package com.ihamzah.tenposlite.ui.screens
 
+import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -77,11 +78,14 @@ fun BackupRestoreDialog(
     onCreateBackup: (Uri, String, String) -> Unit,
     onDecryptBackup: (Uri, String, String) -> Unit,
     onCancelPreview: () -> Unit,
-    onConfirmRestore: () -> Unit,
+    onConfirmRestore: (Context, String) -> Unit,
+    onDecryptSafetySnapshot: (Context, String) -> Unit = { _, _ -> },
     onVerifyPin: (String) -> Boolean
 ) {
     var mode by remember { mutableStateOf("BACKUP") } // BACKUP or RESTORE
     var backupPass by remember { mutableStateOf("") }
+    var backupPassConfirm by remember { mutableStateOf("") }
+    val context = androidx.compose.ui.platform.LocalContext.current
     var restorePass by remember { mutableStateOf("") }
     var selectedRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var selectedRestoreName by remember { mutableStateOf("") }
@@ -92,9 +96,10 @@ fun BackupRestoreDialog(
     val createBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri != null && backupPass.length >= 6) {
+        if (uri != null && backupPass.length >= 10 && backupPass == backupPassConfirm) {
             onCreateBackup(uri, backupPass, defaultFileName)
             backupPass = ""
+            backupPassConfirm = ""
         }
     }
 
@@ -167,7 +172,7 @@ fun BackupRestoreDialog(
                         ) {
                             Icon(Icons.Rounded.Warning, contentDescription = null, tint = StatusWarning, modifier = Modifier.size(20.dp))
                             Text(
-                                "Simpan kata sandi cadangan Anda dengan aman! Jika lupa, file cadangan tidak dapat dibuka kembali.",
+                                "Simpan kata sandi cadangan Anda dengan aman! Jika lupa, file cadangan tidak dapat dibuka kembali dan tidak bisa dipulihkan oleh siapa pun.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = StatusWarning
                             )
@@ -175,7 +180,7 @@ fun BackupRestoreDialog(
                     }
 
                     Text(
-                        "Seluruh data toko disimpan dalam satu file cadangan terkunci. Anda dapat menyimpannya ke penyimpanan HP atau Google Drive pribadi.",
+                        "Seluruh data toko disimpan dalam satu file cadangan terenkripsi, termasuk PIN (ter-hash), rekening, nomor pelanggan, riwayat usaha, dan gambar logo/QRIS/foto nota. Jangan bagikan file ini ke orang lain. Anda dapat menyimpannya ke penyimpanan HP atau Google Drive pribadi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -183,7 +188,7 @@ fun BackupRestoreDialog(
                     OutlinedTextField(
                         value = backupPass,
                         onValueChange = { backupPass = it },
-                        label = { Text("Kata Sandi Cadangan (min. 6 karakter)") },
+                        label = { Text("Kata Sandi Cadangan (min. 10 karakter)") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier
@@ -191,9 +196,26 @@ fun BackupRestoreDialog(
                             .testTag("backup_passphrase_input")
                     )
 
+                    OutlinedTextField(
+                        value = backupPassConfirm,
+                        onValueChange = { backupPassConfirm = it },
+                        label = { Text("Ulangi Kata Sandi Cadangan") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        isError = backupPassConfirm.isNotEmpty() && backupPass != backupPassConfirm,
+                        supportingText = if (backupPassConfirm.isNotEmpty() && backupPass != backupPassConfirm) {
+                            { Text("Kata sandi tidak sama.") }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_passphrase_confirm_input")
+                    )
+
                     Button(
                         onClick = { createBackupLauncher.launch(defaultFileName) },
-                        enabled = backupPass.length >= 6 && !isCryptoBusy,
+                        enabled = backupPass.length >= 10 && backupPass == backupPassConfirm && !isCryptoBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = ForestGreen),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
@@ -235,6 +257,22 @@ fun BackupRestoreDialog(
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedButton(
+                        onClick = { onDecryptSafetySnapshot(context, restorePass) },
+                        enabled = restorePass.isNotEmpty() && !isCryptoBusy,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                    ) {
+                        Text("Pulihkan Snapshot Pengaman Terakhir")
+                    }
+                    Text(
+                        "Snapshot pengaman dibuat otomatis sebelum pemulihan sebelumnya dan dibuka dengan kata sandi yang sama.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
                     )
 
                     Button(
@@ -312,7 +350,9 @@ fun BackupRestoreDialog(
                             .padding(10.dp)
                     ) {
                         Text(
-                            "Peringatan: Seluruh data di perangkat saat ini akan DIGANTI dengan isi file cadangan ini.",
+                            "Peringatan: Seluruh data di perangkat saat ini akan DIGANTI dengan isi file cadangan ini. " +
+                                "Sebelum diganti, data saat ini otomatis disimpan sebagai file pengaman terenkripsi di penyimpanan aplikasi dengan kata sandi yang sama. " +
+                                "Setelah pemulihan, Anda wajib masuk lagi dengan PIN dari file cadangan.",
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                             color = StatusError
                         )
@@ -323,7 +363,7 @@ fun BackupRestoreDialog(
                 Button(
                     onClick = {
                         if (isPinEnabled) showPinForRestore = true
-                        else onConfirmRestore()
+                        else onConfirmRestore(context, restorePass)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = StatusError),
                     modifier = Modifier.height(48.dp)
@@ -345,7 +385,7 @@ fun BackupRestoreDialog(
             onVerify = onVerifyPin,
             onUnlocked = {
                 showPinForRestore = false
-                onConfirmRestore()
+                onConfirmRestore(context, restorePass)
             }
         )
     }

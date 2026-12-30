@@ -66,6 +66,8 @@ import com.ihamzah.tenposlite.ui.screens.KasirScreen
 import com.ihamzah.tenposlite.ui.screens.KeuanganScreen
 import com.ihamzah.tenposlite.ui.screens.LoginPinScreen
 import com.ihamzah.tenposlite.ui.screens.ManajemenScreen
+import com.ihamzah.tenposlite.ui.screens.OnboardingScreen
+import com.ihamzah.tenposlite.ui.screens.RequiredPinChangeScreen
 import com.ihamzah.tenposlite.ui.screens.OwnerPinPromptDialog
 import com.ihamzah.tenposlite.ui.screens.ReceiptSuccessDialog
 import com.ihamzah.tenposlite.ui.screens.RingkasanScreen
@@ -115,6 +117,7 @@ fun TenPosApp(viewModel: TenPosViewModel) {
     val isCryptoBusy by viewModel.isCryptoBusy.collectAsStateWithLifecycle()
     val restorePreview by viewModel.restorePreview.collectAsStateWithLifecycle()
     val printerState by viewModel.printerState.collectAsStateWithLifecycle()
+    val lastPinError by viewModel.lastPinError.collectAsStateWithLifecycle()
 
     val isPinEnabled = coreData.settings.requirePinLoginOnLaunch ||
         !coreData.settings.ownerPinHash.isNullOrBlank() ||
@@ -199,13 +202,32 @@ fun TenPosApp(viewModel: TenPosViewModel) {
         return
     }
 
+    // Instalasi baru: onboarding dulu, tidak ada PIN bawaan/data contoh otomatis.
+    val needsOnboarding = !coreData.settings.onboardingCompleted ||
+        (coreData.settings.ownerPinHash.isNullOrBlank() && coreData.settings.pinHash.isNullOrBlank())
+    if (needsOnboarding) {
+        OnboardingScreen(onComplete = viewModel::completeOnboarding)
+        return
+    }
+
     // Local Account & PIN Login Screen (Owner / Kasir)
     val activeRole = currentUserRole
     if (activeRole == null) {
         LoginPinScreen(
             storeName = coreData.settings.storeName,
             onLoginOwner = viewModel::loginAsOwner,
-            onLoginKasir = viewModel::loginAsKasir
+            onLoginKasir = viewModel::loginAsKasir,
+            pinError = lastPinError
+        )
+        return
+    }
+
+    // Instalasi lama wajib mengganti PIN bawaan sekali setelah upgrade.
+    if (coreData.settings.pinChangeRequired) {
+        RequiredPinChangeScreen(
+            isOwner = activeRole == UserRoles.OWNER,
+            onComplete = viewModel::completeRequiredPinChange,
+            onLogout = viewModel::logoutOrLockAccount
         )
         return
     }
@@ -405,6 +427,7 @@ fun TenPosApp(viewModel: TenPosViewModel) {
                         onDecryptBackup = { uri, pass, name -> viewModel.decryptBackupForPreview(context, uri, pass, name) },
                         onCancelRestorePreview = viewModel::cancelRestorePreview,
                         onConfirmRestore = viewModel::confirmRestore,
+                        onDecryptSafetySnapshot = viewModel::decryptSafetySnapshotForPreview,
                         onVerifyPinForAction = viewModel::verifyOwnerPin,
                         onSavePromo = viewModel::savePromo,
                         onTogglePromoActive = viewModel::togglePromoActive,
@@ -412,6 +435,9 @@ fun TenPosApp(viewModel: TenPosViewModel) {
                         onSaveCustomer = { c -> viewModel.saveCustomer(c) },
                         onDeleteCustomer = viewModel::deleteCustomer,
                         onImportCustomersFile = { uri, name -> viewModel.importCustomersFromFile(context, uri, name) },
+                        hasSampleData = viewModel.hasSampleData(),
+                        onLoadSampleData = viewModel::loadSampleData,
+                        onDeleteSampleData = viewModel::deleteSampleData,
                         onSaveCoaAccount = viewModel::saveCoaAccount,
                         onToggleCoaActive = viewModel::toggleCoaActive,
                         onModalVisibilityChanged = { manajemenModalOpen = it },

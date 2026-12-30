@@ -38,7 +38,10 @@ import com.ihamzah.tenposlite.util.EscPosUtil
 import com.ihamzah.tenposlite.util.Formatters
 import com.ihamzah.tenposlite.util.ImageUtil
 import com.ihamzah.tenposlite.util.PairedPrinterDevice
+import com.ihamzah.tenposlite.data.SampleSeed
 import com.ihamzah.tenposlite.util.ParsedReceiptResult
+import com.ihamzah.tenposlite.util.PinAttemptLimiter
+import com.ihamzah.tenposlite.util.PinPolicy
 import com.ihamzah.tenposlite.util.PrintExportUtil
 import com.ihamzah.tenposlite.util.ReceiptParser
 import kotlinx.coroutines.Dispatchers
@@ -395,6 +398,12 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     private val _isAuthReady = MutableStateFlow(false)
     val isAuthReady: StateFlow<Boolean> = _isAuthReady.asStateFlow()
 
+    // Pembatas percobaan PIN per titik verifikasi (login, tab Owner, void, aksi Owner).
+    private val pinLimiters = mutableMapOf<String, PinAttemptLimiter>()
+    private val _lastPinError = MutableStateFlow<String?>(null)
+    val lastPinError: StateFlow<String?> = _lastPinError.asStateFlow()
+    private var backgroundedAtMillis: Long = 0L
+
     // --- PIN Lock State (kept aligned with Owner session) ---
     private val _isPinUnlocked = MutableStateFlow(false)
     val isPinUnlocked: StateFlow<Boolean> = _isPinUnlocked.asStateFlow()
@@ -420,7 +429,12 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             repo.storeSettings.collect { settings ->
                 if (!initialized && settings != null) {
                     initialized = true
-                    if (!settings.requirePinLoginOnLaunch) {
+                    val needsOnboarding = !settings.onboardingCompleted ||
+                        (settings.ownerPinHash.isNullOrBlank() && settings.pinHash.isNullOrBlank())
+                    if (needsOnboarding) {
+                        _currentUserRole.value = null
+                        _isPinUnlocked.value = false
+                    } else if (!settings.requirePinLoginOnLaunch) {
                         _currentUserRole.value = UserRoles.OWNER
                         _isPinUnlocked.value = true
                     } else {
@@ -662,8 +676,14 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                     paymentMethod = paymentMethod,
                     paidAmount = paidAmount,
                     note = note,
-                    allowNegativeStock = coreData.value.settings.allowNegativeStock,
-                    appliedDiscount = appliedDiscount?.copy(amount = discountAmt),
+                    appliedDiscount = appliedDiscount?.copy(
+                        amount = discountAmt,
+                        value = if (appliedDiscount.type == com.ihamzah.tenposlite.data.DiscountTypes.FIXED) {
+                            appliedDiscount.value.coerceAtMost(subtotal)
+                        } else {
+                            appliedDiscount.value
+                        }
+                    ),
                     customerName = customerName,
                     customerPhone = customerPhone
                 )
@@ -707,7 +727,8 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     fun voidSaleWithOwnerPin(saleId: Long, ownerPin: String, reason: String): Boolean {
-        if (!verifyOwnerPin(ownerPin)) {
+        val (hash, salt) = ownerHashSalt()
+        if (!verifyWithLimiter("owner", ownerPin, hash, salt)) {
             return false
         }
         if (reason.trim().isEmpty()) {
@@ -748,9 +769,13 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             return
         }
         viewModelScope.launch {
-            repo.saveProduct(product, isNew)
-            emitToast(if (isNew) "Produk ditambahkan." else "Produk diperbarui.")
-            onDone()
+            try {
+                repo.saveProduct(product, isNew)
+                emitToast(if (isNew) "Produk ditambahkan." else "Produk diperbarui.")
+                onDone()
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal menyimpan produk.")
+            }
         }
     }
 
@@ -979,7 +1004,23 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     // --- Store Settings & PIN ---
     fun updateSettings(settings: StoreSettingsEntity) {
         viewModelScope.launch {
-            repo.updateStoreSettings(settings)
+            val current = coreData.value.settings
+            repo.updateStoreSettings(
+                settings.copy(
+                    pinHash = current.pinHash,
+                    pinSalt = current.pinSalt,
+                    ownerPinHash = current.ownerPinHash,
+                    ownerPinSalt = current.ownerPinSalt,
+                    cashierPinHash = current.cashierPinHash,
+                    cashierPinSalt = current.cashierPinSalt,
+                    onboardingCompleted = current.onboardingCompleted,
+                    pinChangeRequired = current.pinChangeRequired,
+                    ownerPinFailedAttempts = current.ownerPinFailedAttempts,
+                    ownerPinLockedUntilMs = current.ownerPinLockedUntilMs,
+                    cashierPinFailedAttempts = current.cashierPinFailedAttempts,
+                    cashierPinLockedUntilMs = current.cashierPinLockedUntilMs
+                )
+            )
             emitToast("Pengaturan toko disimpan.")
         }
     }
@@ -1253,20 +1294,103 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         }
     }
 
-    fun verifyOwnerPin(pin: String): Boolean {
+    private fun limiterFor(scope: String): PinAttemptLimiter =
+        pinLimiters.getOrPut(scope) {
+            PinAttemptLimiter().also { limiter ->
+                val settings = coreData.value.settings
+                if (scope == "kasir") {
+                    limiter.restore(settings.cashierPinFailedAttempts, settings.cashierPinLockedUntilMs)
+                } else {
+                    limiter.restore(settings.ownerPinFailedAttempts, settings.ownerPinLockedUntilMs)
+                }
+            }
+        }
+
+    private fun persistLimiter(scope: String, limiter: PinAttemptLimiter) {
+        val settings = coreData.value.settings
+        val updated = if (scope == "kasir") {
+            settings.copy(
+                cashierPinFailedAttempts = limiter.failedAttempts(),
+                cashierPinLockedUntilMs = limiter.lockedUntilMillis()
+            )
+        } else {
+            settings.copy(
+                ownerPinFailedAttempts = limiter.failedAttempts(),
+                ownerPinLockedUntilMs = limiter.lockedUntilMillis()
+            )
+        }
+        viewModelScope.launch { repo.updateStoreSettings(updated) }
+    }
+
+    private fun verifyWithLimiter(scope: String, pin: String, hash: String?, salt: String?): Boolean {
+        val limiter = limiterFor(scope)
+        val remaining = limiter.remainingLockMillis()
+        if (remaining > 0L) {
+            val seconds = (remaining + 999L) / 1000L
+            val message = "Terlalu banyak PIN salah. Coba lagi dalam $seconds detik."
+            _lastPinError.value = message
+            emitToast(message)
+            return false
+        }
+        val ok = CryptoUtil.verifyPinStrict(pin, hash, salt)
+        if (ok) {
+            limiter.recordSuccess()
+            persistLimiter(scope, limiter)
+            _lastPinError.value = null
+            upgradePinHashIfNeeded(pin, hash, salt)
+        } else {
+            val lockMillis = limiter.recordFailure()
+            persistLimiter(scope, limiter)
+            _lastPinError.value = if (lockMillis > 0L) {
+                "Terlalu banyak PIN salah. Coba lagi dalam ${lockMillis / 1000L} detik."
+            } else {
+                "PIN salah. Sisa percobaan: ${limiter.failuresLeft()}."
+            }
+        }
+        return ok
+    }
+
+    /** Hash format lama di-upgrade ke PBKDF2 setelah PIN terbukti benar. */
+    private fun upgradePinHashIfNeeded(pin: String, hash: String?, salt: String?) {
+        if (!CryptoUtil.pinHashNeedsUpgrade(hash) || salt.isNullOrBlank()) return
+        val settings = coreData.value.settings
+        val newSalt = CryptoUtil.generateSaltHex()
+        val newHash = CryptoUtil.hashPin(pin, newSalt)
+        val updated = when {
+            hash == settings.ownerPinHash || hash == settings.pinHash -> settings.copy(
+                ownerPinHash = newHash,
+                ownerPinSalt = newSalt,
+                pinHash = newHash,
+                pinSalt = newSalt
+            )
+            hash == settings.cashierPinHash -> settings.copy(
+                cashierPinHash = newHash,
+                cashierPinSalt = newSalt
+            )
+            else -> return
+        }
+        viewModelScope.launch { repo.updateStoreSettings(updated) }
+    }
+
+    private fun ownerHashSalt(): Pair<String?, String?> {
         val s = coreData.value.settings
-        val hash = s.ownerPinHash?.takeIf { it.isNotBlank() } ?: s.pinHash
-        val salt = s.ownerPinSalt?.takeIf { it.isNotBlank() } ?: s.pinSalt
-        return CryptoUtil.verifyPinStrict(pin, hash, salt)
+        return (s.ownerPinHash?.takeIf { it.isNotBlank() } ?: s.pinHash) to
+            (s.ownerPinSalt?.takeIf { it.isNotBlank() } ?: s.pinSalt)
+    }
+
+    fun verifyOwnerPin(pin: String): Boolean {
+        val (hash, salt) = ownerHashSalt()
+        return verifyWithLimiter("owner", pin, hash, salt)
     }
 
     fun verifyCashierPin(pin: String): Boolean {
         val s = coreData.value.settings
-        return CryptoUtil.verifyPinStrict(pin, s.cashierPinHash, s.cashierPinSalt)
+        return verifyWithLimiter("kasir", pin, s.cashierPinHash, s.cashierPinSalt)
     }
 
     fun loginAsOwner(pin: String): Boolean {
-        val ok = verifyOwnerPin(pin)
+        val (hash, salt) = ownerHashSalt()
+        val ok = verifyWithLimiter("owner", pin, hash, salt)
         if (ok) {
             _currentUserRole.value = UserRoles.OWNER
             _isPinUnlocked.value = true
@@ -1286,7 +1410,8 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     fun elevateToOwner(pin: String): Boolean {
-        val ok = verifyOwnerPin(pin)
+        val (hash, salt) = ownerHashSalt()
+        val ok = verifyWithLimiter("owner", pin, hash, salt)
         if (ok) {
             _currentUserRole.value = UserRoles.OWNER
             _isPinUnlocked.value = true
@@ -1298,11 +1423,17 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     fun logoutOrLockAccount() {
         _currentUserRole.value = null
         _isPinUnlocked.value = false
+        _cart.value = emptyMap()
     }
 
     fun updateOwnerPin(newPin: String): Boolean {
-        if (newPin.length != 6 || !newPin.all { it.isDigit() }) {
-            emitToast("PIN Owner harus 6 digit angka.")
+        PinPolicy.validateNewPin(newPin, "PIN Owner")?.let {
+            emitToast(it)
+            return false
+        }
+        val s = coreData.value.settings
+        if (CryptoUtil.verifyPinStrict(newPin, s.cashierPinHash, s.cashierPinSalt)) {
+            emitToast("PIN Owner tidak boleh sama dengan PIN Kasir.")
             return false
         }
         viewModelScope.launch {
@@ -1323,8 +1454,13 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     fun updateCashierPin(newPin: String): Boolean {
-        if (newPin.length != 6 || !newPin.all { it.isDigit() }) {
-            emitToast("PIN Kasir harus 6 digit angka.")
+        PinPolicy.validateNewPin(newPin, "PIN Kasir")?.let {
+            emitToast(it)
+            return false
+        }
+        val (ownerHash, ownerSalt) = ownerHashSalt()
+        if (CryptoUtil.verifyPinStrict(newPin, ownerHash, ownerSalt)) {
+            emitToast("PIN Kasir tidak boleh sama dengan PIN Owner.")
             return false
         }
         viewModelScope.launch {
@@ -1356,24 +1492,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         !coreData.value.settings.pinHash.isNullOrBlank()
 
     fun setPin(newPin: String) {
-        if (newPin.length !in 4..6 || !newPin.all { it.isDigit() }) {
-            emitToast("PIN harus 4–6 digit angka.")
-            return
-        }
-        viewModelScope.launch {
-            val salt = CryptoUtil.generateSaltHex()
-            val hash = CryptoUtil.hashPin(newPin, salt)
-            repo.updateStoreSettings(
-                coreData.value.settings.copy(
-                    pinHash = hash,
-                    pinSalt = salt,
-                    ownerPinHash = hash,
-                    ownerPinSalt = salt
-                )
-            )
-            _isPinUnlocked.value = true
-            emitToast("PIN Owner diperbarui.")
-        }
+        updateOwnerPin(newPin)
     }
 
     fun removePin() {
@@ -1390,6 +1509,148 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     fun lockSession() {
         logoutOrLockAccount()
+    }
+
+    // --- Onboarding & ganti PIN wajib ---
+    fun completeOnboarding(
+        storeName: String,
+        storeAddress: String,
+        storePhone: String,
+        ownerPin: String,
+        cashierPin: String,
+        useSampleData: Boolean
+    ): Boolean {
+        if (storeName.trim().isEmpty()) {
+            emitToast("Nama usaha wajib diisi.")
+            return false
+        }
+        PinPolicy.validatePinPair(ownerPin, cashierPin)?.let {
+            emitToast(it)
+            return false
+        }
+        viewModelScope.launch {
+            try {
+                val ownerSalt = CryptoUtil.generateSaltHex()
+                val ownerHash = CryptoUtil.hashPin(ownerPin, ownerSalt)
+                val cashierSalt = CryptoUtil.generateSaltHex()
+                val cashierHash = CryptoUtil.hashPin(cashierPin, cashierSalt)
+                repo.updateStoreSettings(
+                    coreData.value.settings.copy(
+                        storeName = storeName.trim(),
+                        storeAddress = storeAddress.trim(),
+                        storePhone = storePhone.trim(),
+                        bankName = "",
+                        bankAccountNumber = "",
+                        bankAccountHolder = "",
+                        qrisImagePath = null,
+                        ownerPinHash = ownerHash,
+                        ownerPinSalt = ownerSalt,
+                        pinHash = ownerHash,
+                        pinSalt = ownerSalt,
+                        cashierPinHash = cashierHash,
+                        cashierPinSalt = cashierSalt,
+                        requirePinLoginOnLaunch = true,
+                        onboardingCompleted = true,
+                        pinChangeRequired = false
+                    )
+                )
+                if (useSampleData) {
+                    runCatching { repo.loadSampleData() }
+                }
+                _currentUserRole.value = UserRoles.OWNER
+                _isPinUnlocked.value = true
+                emitToast("Selamat datang di TenPOS Lite.")
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal menyimpan pengaturan awal.")
+            }
+        }
+        return true
+    }
+
+    /** Ganti PIN wajib untuk instalasi lama setelah upgrade. */
+    fun completeRequiredPinChange(ownerPin: String, cashierPin: String): Boolean {
+        PinPolicy.validatePinPair(ownerPin, cashierPin)?.let {
+            emitToast(it)
+            return false
+        }
+        viewModelScope.launch {
+            try {
+                val ownerSalt = CryptoUtil.generateSaltHex()
+                val ownerHash = CryptoUtil.hashPin(ownerPin, ownerSalt)
+                val cashierSalt = CryptoUtil.generateSaltHex()
+                val cashierHash = CryptoUtil.hashPin(cashierPin, cashierSalt)
+                repo.updateStoreSettings(
+                    coreData.value.settings.copy(
+                        ownerPinHash = ownerHash,
+                        ownerPinSalt = ownerSalt,
+                        pinHash = ownerHash,
+                        pinSalt = ownerSalt,
+                        cashierPinHash = cashierHash,
+                        cashierPinSalt = cashierSalt,
+                        onboardingCompleted = true,
+                        pinChangeRequired = false
+                    )
+                )
+                _currentUserRole.value = UserRoles.OWNER
+                _isPinUnlocked.value = true
+                emitToast("PIN berhasil diganti. Selamat bekerja.")
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal mengganti PIN.")
+            }
+        }
+        return true
+    }
+
+    fun hasSampleData(): Boolean {
+        val data = coreData.value
+        return data.products.any { SampleSeed.isSampleProduct(it, data.stockMovements) }
+    }
+
+    fun loadSampleData() {
+        viewModelScope.launch {
+            try {
+                val count = repo.loadSampleData()
+                emitToast("$count produk contoh dimuat. Produk contoh berlabel [Contoh].")
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal memuat data contoh.")
+            }
+        }
+    }
+
+    fun deleteSampleData() {
+        viewModelScope.launch {
+            try {
+                val count = repo.deleteSampleData()
+                emitToast(
+                    if (count > 0) "$count produk contoh dihapus/dinonaktifkan."
+                    else "Tidak ada data contoh."
+                )
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal menghapus data contoh.")
+            }
+        }
+    }
+
+    // --- Kunci sesi setelah background ---
+    fun onAppBackgrounded() {
+        backgroundedAtMillis = System.currentTimeMillis()
+    }
+
+    fun onAppForegrounded() {
+        val backgroundedAt = backgroundedAtMillis
+        backgroundedAtMillis = 0L
+        if (backgroundedAt == 0L) return
+        val settings = coreData.value.settings
+        val awayMillis = System.currentTimeMillis() - backgroundedAt
+        if (
+            settings.onboardingCompleted &&
+            settings.requirePinLoginOnLaunch &&
+            _currentUserRole.value != null &&
+            awayMillis >= SESSION_LOCK_AFTER_BACKGROUND_MILLIS
+        ) {
+            logoutOrLockAccount()
+            emitToast("Sesi dikunci karena aplikasi lama di latar belakang. Masuk lagi dengan PIN.")
+        }
     }
 
     // --- Export CSV ---
@@ -1436,23 +1697,69 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     // --- Encrypted Backup & Restore (.posbackup) ---
+
+    /**
+     * Kumpulkan gambar (logo, QRIS, foto nota, foto produk lokal) untuk ikut
+     * di dalam file backup terenkripsi. Gambar yang hilang atau terlalu besar
+     * dilewati dan dihitung agar pengguna diberi tahu.
+     */
+    private suspend fun snapshotWithEmbeddedImages(): Pair<com.ihamzah.tenposlite.data.BackupPayloadData, Int> {
+        val snapshot = repo.getSnapshot()
+        val paths = linkedSetOf<String>()
+        snapshot.storeSettings.storeLogoPath?.takeIf { it.isNotBlank() }?.let { paths.add(it) }
+        snapshot.storeSettings.qrisImagePath?.takeIf { it.isNotBlank() }?.let { paths.add(it) }
+        snapshot.expenses.mapNotNull { it.receiptImagePath?.takeIf { path -> path.isNotBlank() } }
+            .forEach { paths.add(it) }
+        snapshot.products.map { it.imageKey }
+            .filter { it.startsWith("/") }
+            .forEach { paths.add(it) }
+
+        var skipped = 0
+        var totalBytes = 0L
+        val embedded = mutableMapOf<String, String>()
+        withContext(Dispatchers.IO) {
+            for (path in paths) {
+                val file = java.io.File(path)
+                if (!file.isFile || file.length() == 0L || file.length() > MAX_EMBEDDED_IMAGE_BYTES ||
+                    totalBytes + file.length() > MAX_EMBEDDED_IMAGES_TOTAL_BYTES
+                ) {
+                    skipped += 1
+                    continue
+                }
+                runCatching {
+                    val bytes = file.readBytes()
+                    embedded[path] = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    totalBytes += bytes.size
+                }.onFailure { skipped += 1 }
+            }
+        }
+        return snapshot.copy(embeddedImages = embedded) to skipped
+    }
+
     fun writeEncryptedBackupToUri(context: Context, uri: Uri, passphrase: String, fileName: String) {
-        if (passphrase.length < 6) {
-            emitToast("Kata sandi cadangan minimal 6 karakter.")
+        if (passphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
+            emitToast("Kata sandi cadangan minimal $MIN_BACKUP_PASSPHRASE_LENGTH karakter.")
             return
         }
         viewModelScope.launch {
             _isCryptoBusy.value = true
             try {
-                val snapshot = repo.getSnapshot()
+                val (snapshot, skippedImages) = snapshotWithEmbeddedImages()
                 val (encryptedBytes, checksumShort) = withContext(Dispatchers.Default) {
                     CryptoUtil.encryptBackup(snapshot, passphrase)
                 }
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(encryptedBytes) }
+                        ?: throw IllegalStateException("File tujuan tidak bisa ditulis.")
                 }
                 repo.logBackupHistory(fileName, "BACKUP", snapshot.totalRecordCount(), checksumShort)
-                emitToast("File cadangan berhasil disimpan ($fileName).")
+                emitToast(
+                    if (skippedImages > 0) {
+                        "Cadangan disimpan ($fileName). $skippedImages gambar tidak ikut karena hilang/terlalu besar."
+                    } else {
+                        "File cadangan berhasil disimpan ($fileName), termasuk gambar logo/QRIS/foto nota."
+                    }
+                )
             } catch (e: Exception) {
                 emitToast("Gagal mencadangkan data: ${e.message}")
             } finally {
@@ -1470,13 +1777,32 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             _isCryptoBusy.value = true
             try {
                 val bytes = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        ?: throw IllegalStateException("File tidak bisa dibaca.")
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val buffer = java.io.ByteArrayOutputStream()
+                        val chunk = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(chunk)
+                            if (read < 0) break
+                            buffer.write(chunk, 0, read)
+                            if (buffer.size() > CryptoUtil.MAX_BACKUP_FILE_BYTES) {
+                                throw IllegalStateException(
+                                    "File cadangan terlalu besar (maksimal ${CryptoUtil.MAX_BACKUP_FILE_BYTES / (1024 * 1024)} MB)."
+                                )
+                            }
+                        }
+                        buffer.toByteArray()
+                    } ?: throw IllegalStateException("File tidak bisa dibaca.")
                 }
                 val preview = withContext(Dispatchers.Default) {
                     CryptoUtil.decryptBackup(bytes, passphrase)
                 }
                 _restorePreview.value = preview to displayName
+            } catch (e: IllegalStateException) {
+                _restorePreview.value = null
+                emitToast(e.message ?: "File cadangan tidak bisa dibaca. Data lama aman.")
+            } catch (e: IllegalArgumentException) {
+                _restorePreview.value = null
+                emitToast(e.message ?: "Isi file cadangan tidak valid. Data lama aman.")
             } catch (_: Exception) {
                 _restorePreview.value = null
                 emitToast("Gagal memulihkan: kata sandi salah atau file cadangan rusak. Data lama aman.")
@@ -1490,21 +1816,127 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         _restorePreview.value = null
     }
 
-    fun confirmRestore() {
-        val pending = _restorePreview.value ?: return
+    /** Buka snapshot pengaman terakhir yang dibuat sebelum pemulihan sebelumnya. */
+    fun decryptSafetySnapshotForPreview(context: Context, passphrase: String) {
+        if (passphrase.isEmpty()) {
+            emitToast("Masukkan kata sandi yang dipakai saat pemulihan sebelumnya.")
+            return
+        }
         viewModelScope.launch {
             _isCryptoBusy.value = true
             try {
-                repo.restoreSnapshot(pending.first.data, pending.second, pending.first.checksumShort)
+                val safetyFile = withContext(Dispatchers.IO) {
+                    context.filesDir.listFiles { file ->
+                        file.isFile && file.name.startsWith("backup-pengaman-") &&
+                            file.name.endsWith(".posbackup")
+                    }?.maxByOrNull { it.lastModified() }
+                } ?: throw IllegalStateException("Belum ada snapshot pengaman di perangkat ini.")
+                val bytes = withContext(Dispatchers.IO) { safetyFile.readBytes() }
+                val preview = withContext(Dispatchers.Default) {
+                    CryptoUtil.decryptBackup(bytes, passphrase)
+                }
+                _restorePreview.value = preview to safetyFile.name
+            } catch (e: IllegalStateException) {
                 _restorePreview.value = null
-                _cart.value = emptyMap()
-                emitToast("Data berhasil dipulihkan.")
-            } catch (e: Exception) {
-                emitToast("Gagal memulihkan data: ${e.message}")
+                emitToast(e.message ?: "Snapshot pengaman tidak bisa dibaca. Data lama aman.")
+            } catch (e: IllegalArgumentException) {
+                _restorePreview.value = null
+                emitToast(e.message ?: "Isi snapshot pengaman tidak valid. Data lama aman.")
+            } catch (_: Exception) {
+                _restorePreview.value = null
+                emitToast("Gagal membuka snapshot pengaman: kata sandi salah atau file rusak. Data lama aman.")
             } finally {
                 _isCryptoBusy.value = false
             }
         }
+    }
+
+    /**
+     * Pulihkan data setelah pratinjau dan PIN Owner.
+     * Sebelum data ditimpa, data saat ini disimpan sebagai file pengaman
+     * terenkripsi di penyimpanan aplikasi dengan kata sandi yang sama.
+     * Setelah berhasil, sesi dikunci dan wajib login dengan PIN hasil restore.
+     */
+    fun confirmRestore(context: Context, passphrase: String) {
+        val pending = _restorePreview.value ?: return
+        viewModelScope.launch {
+            _isCryptoBusy.value = true
+            try {
+                // 1) Snapshot pengaman data saat ini. Gagal = restore dibatalkan.
+                val (currentSnapshot, _) = snapshotWithEmbeddedImages()
+                val (safetyBytes, _) = withContext(Dispatchers.Default) {
+                    CryptoUtil.encryptBackup(currentSnapshot, passphrase)
+                }
+                val safetyName = "backup-pengaman-" +
+                    SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".posbackup"
+                withContext(Dispatchers.IO) {
+                    java.io.File(context.filesDir, safetyName).writeBytes(safetyBytes)
+                }
+
+                // 2) Tulis gambar ter-embed ke penyimpanan aplikasi dan petakan
+                //    path lama ke path baru. Path gambar yang tidak terbawa
+                //    dikosongkan agar tidak menunjuk file yang tidak ada.
+                val restored = withContext(Dispatchers.IO) {
+                    val data = pending.first.data
+                    val imageDir = java.io.File(context.filesDir, "restored-images").apply { mkdirs() }
+                    val pathMap = mutableMapOf<String, String>()
+                    for ((oldPath, base64) in data.embeddedImages) {
+                        runCatching {
+                            val bytes = android.util.Base64.decode(base64, android.util.Base64.NO_WRAP)
+                            val ext = oldPath.substringAfterLast('.', "jpg").lowercase(Locale.US)
+                                .takeIf { it in setOf("jpg", "jpeg", "png", "webp") } ?: "jpg"
+                            val fileName = CryptoUtil.sha256Hex(oldPath).take(16) + "." + ext
+                            val outFile = java.io.File(imageDir, fileName)
+                            outFile.writeBytes(bytes)
+                            pathMap[oldPath] = outFile.absolutePath
+                        }
+                    }
+                    fun remap(path: String?): String? =
+                        path?.takeIf { it.isNotBlank() }?.let { pathMap[it] }
+                    data.copy(
+                        storeSettings = data.storeSettings.copy(
+                            storeLogoPath = remap(data.storeSettings.storeLogoPath),
+                            qrisImagePath = remap(data.storeSettings.qrisImagePath),
+                            onboardingCompleted = true
+                        ),
+                        expenses = data.expenses.map {
+                            it.copy(receiptImagePath = remap(it.receiptImagePath))
+                        },
+                        products = data.products.map {
+                            if (it.imageKey.startsWith("/")) {
+                                it.copy(imageKey = pathMap[it.imageKey] ?: "")
+                            } else {
+                                it
+                            }
+                        },
+                        embeddedImages = emptyMap()
+                    )
+                }
+
+                // 3) Timpa data, lalu kunci sesi.
+                repo.restoreSnapshot(restored, pending.second, pending.first.checksumShort)
+                _restorePreview.value = null
+                _cart.value = emptyMap()
+                logoutOrLockAccount()
+                emitToast(
+                    "Data berhasil dipulihkan. Masuk lagi dengan PIN dari file cadangan. " +
+                        "Data sebelum pemulihan tersimpan sebagai $safetyName di penyimpanan aplikasi " +
+                        "dengan kata sandi yang sama."
+                )
+            } catch (e: Exception) {
+                emitToast("Gagal memulihkan data: ${e.message}. Data lama tidak ditimpa.")
+            } finally {
+                _isCryptoBusy.value = false
+            }
+        }
+    }
+
+    companion object {
+        /** Sesi dikunci bila aplikasi di latar belakang 2 menit atau lebih. */
+        const val SESSION_LOCK_AFTER_BACKGROUND_MILLIS = 2 * 60 * 1000L
+        const val MIN_BACKUP_PASSPHRASE_LENGTH = 10
+        private const val MAX_EMBEDDED_IMAGE_BYTES = 3L * 1024 * 1024
+        private const val MAX_EMBEDDED_IMAGES_TOTAL_BYTES = 24L * 1024 * 1024
     }
 
     class Factory(private val repo: TenPosRepository) : ViewModelProvider.Factory {

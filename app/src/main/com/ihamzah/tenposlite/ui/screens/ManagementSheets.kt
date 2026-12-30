@@ -865,7 +865,7 @@ fun StoreSettingsDialog(
                             color = ForestGreen
                         )
                         Text(
-                            "Versi 1.0 • Seluruh data penjualan, pelanggan, logo, dan cadangan tersimpan aman di perangkat Anda.",
+                            "Versi ${com.ihamzah.tenposlite.BuildConfig.VERSION_NAME} • Seluruh data penjualan, pelanggan, logo, dan cadangan tersimpan aman di perangkat Anda.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
