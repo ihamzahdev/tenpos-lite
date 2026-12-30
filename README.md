@@ -4,13 +4,18 @@
 
 Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yang berjalan secara lokal, tanpa server Tenta Core untuk transaksi sehari-hari.
 
-> **Status: Release Candidate (source).** Build APK dan pengujian perangkat fisik belum terverifikasi. Jangan sebut versi ini stabil sebelum CI dan uji kasir lulus.
+> **Status: Release Candidate (source).** CI hijau untuk build debug, tetapi uji HP fisik pertama (Samsung A04, Android 14) crash saat aplikasi dibuka pada instal bersih; perbaikan ringan untuk HP lama sedang diuji. Jangan sebut versi ini stabil sebelum uji HP fisik dan kasir lulus.
+
+## Persyaratan perangkat
+
+- **Android 10 atau lebih baru**, ditargetkan tetap ringan untuk HP lama **RAM 2 GB**.
+- Transaksi kasir berjalan offline. OCR nota memakai model ML Kit unbundled dari Google Play Services: model perlu diunduh sekali saat pertama memakai OCR (butuh internet), sesudah itu pemindaian berjalan di perangkat. Input manual tetap bisa dipakai bila model belum terunduh.
 
 ## Fitur utama
 
 - Transaksi kasir, katalog produk, diskon, dan metode pembayaran lokal.
 - Pengelolaan stok, ringkasan keuangan, serta laporan laba-rugi.
-- Pemindaian nota melalui OCR di perangkat menggunakan ML Kit.
+- Pemindaian nota melalui OCR ML Kit unbundled (model diunduh sekali lewat Google Play Services, lalu berjalan di perangkat); input manual selalu tersedia.
 - Backup/restore terenkripsi melalui pemilih berkas Android (*Storage Access Framework*); penyimpanan Drive dapat dipilih apabila tersedia di perangkat. Bukan sinkronisasi otomatis ke Google Drive.
 - Dukungan cetak ke printer Bluetooth ESC/POS, bergantung kompatibilitas printer/perangkat.
 - Instalasi baru mulai kosong lewat onboarding: Owner membuat PIN sendiri, tidak ada PIN bawaan dan tidak ada produk/rekening contoh yang terpasang otomatis. Produk contoh berlabel [Contoh] hanya dimuat bila dipilih.

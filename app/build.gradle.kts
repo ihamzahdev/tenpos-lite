@@ -10,10 +10,10 @@ android {
 
   defaultConfig {
     applicationId = "com.ihamzah.tenposlite"
-    minSdk = 24
+    minSdk = 29 // Android 10, target HP lama RAM 2 GB
     targetSdk = 37
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = 3
+    versionName = "1.1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -45,7 +45,9 @@ android {
   }
   buildTypes {
     release {
-      isMinifyEnabled = false
+      // R8 + shrink resources: APK release jauh lebih kecil untuk HP lama.
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       if (canSignRelease) signingConfig = signingConfigs.getByName("release")
     }
@@ -76,7 +78,7 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  implementation(libs.androidx.compose.ui.tooling.preview)
+  debugImplementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)

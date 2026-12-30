@@ -96,87 +96,20 @@ enum class TenPosTab(
     MANAJEMEN("Manajemen", Icons.Rounded.Storefront, Icons.Outlined.Storefront, "tab_manajemen", ownerOnly = true)
 }
 
+/**
+ * Gerbang awal yang ringan: hanya membaca pengaturan toko + status login.
+ * Data kasir lengkap, dashboard, laporan, printer, dan OCR baru dimuat
+ * setelah pengguna masuk, supaya HP lama RAM 2 GB tidak terbebani di awal.
+ */
 @Composable
 fun TenPosApp(viewModel: TenPosViewModel) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-
-    val coreData by viewModel.coreData.collectAsStateWithLifecycle()
-    val cart by viewModel.cart.collectAsStateWithLifecycle()
-    val isCheckingOut by viewModel.isCheckingOut.collectAsStateWithLifecycle()
-    val receiptModal by viewModel.receiptModal.collectAsStateWithLifecycle()
-    val dashboardMetrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
-    val profitLossReport by viewModel.profitLossReport.collectAsStateWithLifecycle()
-    val profitLossMode by viewModel.profitLossMode.collectAsStateWithLifecycle()
-    val periodFilter by viewModel.periodFilter.collectAsStateWithLifecycle()
-    val isPinUnlocked by viewModel.isPinUnlocked.collectAsStateWithLifecycle()
-    val currentUserRole by viewModel.currentUserRole.collectAsStateWithLifecycle()
+    val settings by viewModel.storeSettingsState.collectAsStateWithLifecycle()
     val isAuthReady by viewModel.isAuthReady.collectAsStateWithLifecycle()
-    val scannerState by viewModel.scannerState.collectAsStateWithLifecycle()
-    val isCryptoBusy by viewModel.isCryptoBusy.collectAsStateWithLifecycle()
-    val restorePreview by viewModel.restorePreview.collectAsStateWithLifecycle()
-    val printerState by viewModel.printerState.collectAsStateWithLifecycle()
+    val currentUserRole by viewModel.currentUserRole.collectAsStateWithLifecycle()
     val lastPinError by viewModel.lastPinError.collectAsStateWithLifecycle()
 
-    val isPinEnabled = coreData.settings.requirePinLoginOnLaunch ||
-        !coreData.settings.ownerPinHash.isNullOrBlank() ||
-        !coreData.settings.pinHash.isNullOrBlank()
-
-    var activeTab by remember { mutableStateOf(TenPosTab.KASIR) }
-    var pendingUnlockTab by remember { mutableStateOf<TenPosTab?>(null) }
-    var isSplashDone by remember { mutableStateOf(false) }
-
-    // Modal visibility trackers to prevent interstitial ads interrupting cashier flows
-    var kasirModalOpen by remember { mutableStateOf(false) }
-    var keuanganModalOpen by remember { mutableStateOf(false) }
-    var manajemenModalOpen by remember { mutableStateOf(false) }
-
-    // Offline-safe AdMob manager (Mini Banner 36dp + periodic Interstitial 4–7 min)
-    val isOnline = rememberIsOnline()
-    val adState = rememberAdManagerState()
-    var adNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val isMiniBannerSuppressed = adState.isMiniBannerSuppressed(adNowMs)
-    val isAdBlocked = currentUserRole == null ||
-        receiptModal != null ||
-        pendingUnlockTab != null ||
-        kasirModalOpen ||
-        keuanganModalOpen ||
-        manajemenModalOpen
-
-    AdScheduleController(
-        adState = adState,
-        isOnline = isOnline,
-        isAdBlocked = isAdBlocked,
-        onTickNow = { adNowMs = it }
-    )
-
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(900)
-        isSplashDone = true
-    }
-
-    LaunchedEffect(coreData.products.isNotEmpty(), isAuthReady) {
-        if (coreData.products.isNotEmpty() && isAuthReady) isSplashDone = true
-    }
-
-    LaunchedEffect(Unit) {
-        viewModel.toastEvent.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
-        }
-    }
-
-    // If session switches to Kasir or locks out, reset tab back to Kasir safely
-    LaunchedEffect(currentUserRole) {
-        if (currentUserRole == UserRoles.KASIR && activeTab.ownerOnly) {
-            activeTab = TenPosTab.KASIR
-        } else if (currentUserRole == null) {
-            activeTab = TenPosTab.KASIR
-            pendingUnlockTab = null
-        }
-    }
-
-    if ((!isSplashDone && coreData.products.isEmpty()) || !isAuthReady) {
+    val currentSettings = settings
+    if (currentSettings == null || !isAuthReady) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -202,19 +135,17 @@ fun TenPosApp(viewModel: TenPosViewModel) {
         return
     }
 
-    // Instalasi baru: onboarding dulu, tidak ada PIN bawaan/data contoh otomatis.
-    val needsOnboarding = !coreData.settings.onboardingCompleted ||
-        (coreData.settings.ownerPinHash.isNullOrBlank() && coreData.settings.pinHash.isNullOrBlank())
+    val needsOnboarding = !currentSettings.onboardingCompleted ||
+        (currentSettings.ownerPinHash.isNullOrBlank() && currentSettings.pinHash.isNullOrBlank())
     if (needsOnboarding) {
         OnboardingScreen(onComplete = viewModel::completeOnboarding)
         return
     }
 
-    // Local Account & PIN Login Screen (Owner / Kasir)
     val activeRole = currentUserRole
     if (activeRole == null) {
         LoginPinScreen(
-            storeName = coreData.settings.storeName,
+            storeName = currentSettings.storeName,
             onLoginOwner = viewModel::loginAsOwner,
             onLoginKasir = viewModel::loginAsKasir,
             pinError = lastPinError
@@ -222,14 +153,79 @@ fun TenPosApp(viewModel: TenPosViewModel) {
         return
     }
 
-    // Instalasi lama wajib mengganti PIN bawaan sekali setelah upgrade.
-    if (coreData.settings.pinChangeRequired) {
+    if (currentSettings.pinChangeRequired) {
         RequiredPinChangeScreen(
             isOwner = activeRole == UserRoles.OWNER,
             onComplete = viewModel::completeRequiredPinChange,
             onLogout = viewModel::logoutOrLockAccount
         )
         return
+    }
+
+    TenPosMainShell(viewModel = viewModel, activeRole = activeRole)
+}
+
+@Composable
+private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val coreData by viewModel.coreData.collectAsStateWithLifecycle()
+    val cart by viewModel.cart.collectAsStateWithLifecycle()
+    val isCheckingOut by viewModel.isCheckingOut.collectAsStateWithLifecycle()
+    val receiptModal by viewModel.receiptModal.collectAsStateWithLifecycle()
+    val dashboardMetrics by viewModel.dashboardMetrics.collectAsStateWithLifecycle()
+    val profitLossReport by viewModel.profitLossReport.collectAsStateWithLifecycle()
+    val profitLossMode by viewModel.profitLossMode.collectAsStateWithLifecycle()
+    val periodFilter by viewModel.periodFilter.collectAsStateWithLifecycle()
+    val isPinUnlocked by viewModel.isPinUnlocked.collectAsStateWithLifecycle()
+    val scannerState by viewModel.scannerState.collectAsStateWithLifecycle()
+    val isCryptoBusy by viewModel.isCryptoBusy.collectAsStateWithLifecycle()
+    val restorePreview by viewModel.restorePreview.collectAsStateWithLifecycle()
+    val printerState by viewModel.printerState.collectAsStateWithLifecycle()
+
+    val isPinEnabled = coreData.settings.requirePinLoginOnLaunch ||
+        !coreData.settings.ownerPinHash.isNullOrBlank() ||
+        !coreData.settings.pinHash.isNullOrBlank()
+
+    var activeTab by remember { mutableStateOf(TenPosTab.KASIR) }
+    var pendingUnlockTab by remember { mutableStateOf<TenPosTab?>(null) }
+
+    // Modal visibility trackers to prevent interstitial ads interrupting cashier flows
+    var kasirModalOpen by remember { mutableStateOf(false) }
+    var keuanganModalOpen by remember { mutableStateOf(false) }
+    var manajemenModalOpen by remember { mutableStateOf(false) }
+
+    // Offline-safe AdMob manager (Mini Banner 36dp + periodic Interstitial 4–7 min)
+    val isOnline = rememberIsOnline()
+    val adState = rememberAdManagerState()
+    var adNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val isMiniBannerSuppressed = adState.isMiniBannerSuppressed(adNowMs)
+    val isAdBlocked = receiptModal != null ||
+        pendingUnlockTab != null ||
+        kasirModalOpen ||
+        keuanganModalOpen ||
+        manajemenModalOpen
+
+    AdScheduleController(
+        adState = adState,
+        isOnline = isOnline,
+        isAdBlocked = isAdBlocked,
+        onTickNow = { adNowMs = it }
+    )
+
+    LaunchedEffect(Unit) {
+        viewModel.toastEvent.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    // If session switches to Kasir or locks out, reset tab back to Kasir safely
+    LaunchedEffect(activeRole) {
+        if (activeRole == UserRoles.KASIR && activeTab.ownerOnly) {
+            activeTab = TenPosTab.KASIR
+        }
     }
 
     if (activeTab != TenPosTab.KASIR) {
