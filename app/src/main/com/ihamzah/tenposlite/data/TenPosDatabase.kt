@@ -7,7 +7,6 @@ import androidx.room.RoomDatabase
 
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import com.ihamzah.tenposlite.util.CryptoUtil
 
 @Database(
     entities = [
@@ -25,7 +24,7 @@ import com.ihamzah.tenposlite.util.CryptoUtil
         CustomerEntity::class,
         CoaAccountEntity::class
     ],
-    version = 7,
+    version = 8,
     exportSchema = false
 )
 abstract class TenPosDatabase : RoomDatabase() {
@@ -147,22 +146,27 @@ abstract class TenPosDatabase : RoomDatabase() {
                     }
                 }
 
-                val ownerSalt: String
-                val ownerHash: String
+                // Tidak ada PIN bawaan. Bila PIN lama ada, pakai sebagai PIN Owner;
+                // PIN Kasir dikosongkan dan wajib dibuat Owner pada onboarding/ganti PIN.
                 if (!legacyHash.isNullOrBlank() && !legacySalt.isNullOrBlank()) {
-                    ownerHash = legacyHash!!
-                    ownerSalt = legacySalt!!
-                } else {
-                    ownerSalt = CryptoUtil.generateSaltHex()
-                    ownerHash = CryptoUtil.hashPin(CryptoUtil.DEFAULT_OWNER_PIN, ownerSalt)
+                    db.execSQL(
+                        "UPDATE `store_settings` SET `ownerPinHash` = ?, `ownerPinSalt` = ? WHERE `id` = 1",
+                        arrayOf<Any>(legacyHash, legacySalt)
+                    )
                 }
-                val cashierSalt = CryptoUtil.generateSaltHex()
-                val cashierHash = CryptoUtil.hashPin(CryptoUtil.DEFAULT_CASHIER_PIN, cashierSalt)
+            }
+        }
 
-                db.execSQL(
-                    "UPDATE `store_settings` SET `ownerPinHash` = ?, `ownerPinSalt` = ?, `cashierPinHash` = ?, `cashierPinSalt` = ? WHERE `id` = 1",
-                    arrayOf<Any>(ownerHash, ownerSalt, cashierHash, cashierSalt)
-                )
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Instalasi lama dianggap sudah onboarding, tetapi wajib mengganti
+                // PIN sekali karena versi lama memakai PIN bawaan bersama.
+                db.execSQL("ALTER TABLE `store_settings` ADD COLUMN `onboardingCompleted` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `store_settings` ADD COLUMN `pinChangeRequired` INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE `store_settings` ADD COLUMN `ownerPinFailedAttempts` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `store_settings` ADD COLUMN `ownerPinLockedUntilMs` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `store_settings` ADD COLUMN `cashierPinFailedAttempts` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `store_settings` ADD COLUMN `cashierPinLockedUntilMs` INTEGER NOT NULL DEFAULT 0")
             }
         }
 
@@ -179,7 +183,8 @@ abstract class TenPosDatabase : RoomDatabase() {
                         MIGRATION_3_4,
                         MIGRATION_4_5,
                         MIGRATION_5_6,
-                        MIGRATION_6_7
+                        MIGRATION_6_7,
+                        MIGRATION_7_8
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()
@@ -191,144 +196,21 @@ abstract class TenPosDatabase : RoomDatabase() {
         suspend fun seedIfEmpty(dao: TenPosDao) {
             val existingSettings = dao.getStoreSettings()
             if (existingSettings == null) {
-                val ownerSalt = CryptoUtil.generateSaltHex()
-                val ownerHash = CryptoUtil.hashPin(CryptoUtil.DEFAULT_OWNER_PIN, ownerSalt)
-                val cashierSalt = CryptoUtil.generateSaltHex()
-                val cashierHash = CryptoUtil.hashPin(CryptoUtil.DEFAULT_CASHIER_PIN, cashierSalt)
+                // Instalasi baru mulai kosong: tanpa PIN bawaan, tanpa produk
+                // contoh, dan tanpa identitas/rekening contoh. Pengguna mengisi
+                // semuanya lewat onboarding sebelum masuk dashboard.
                 dao.upsertStoreSettings(
                     StoreSettingsEntity(
-                        ownerPinHash = ownerHash,
-                        ownerPinSalt = ownerSalt,
-                        cashierPinHash = cashierHash,
-                        cashierPinSalt = cashierSalt,
+                        onboardingCompleted = false,
+                        pinChangeRequired = false,
                         requirePinLoginOnLaunch = true
                     )
                 )
-            } else if (
-                existingSettings.ownerPinHash.isNullOrBlank() ||
-                existingSettings.ownerPinSalt.isNullOrBlank() ||
-                existingSettings.cashierPinHash.isNullOrBlank() ||
-                existingSettings.cashierPinSalt.isNullOrBlank()
-            ) {
-                val ownerSalt = existingSettings.ownerPinSalt?.takeIf { it.isNotBlank() }
-                    ?: existingSettings.pinSalt?.takeIf { it.isNotBlank() }
-                    ?: CryptoUtil.generateSaltHex()
-                val ownerHash = existingSettings.ownerPinHash?.takeIf { it.isNotBlank() }
-                    ?: existingSettings.pinHash?.takeIf { it.isNotBlank() }
-                    ?: CryptoUtil.hashPin(CryptoUtil.DEFAULT_OWNER_PIN, ownerSalt)
-                val cashierSalt = existingSettings.cashierPinSalt?.takeIf { it.isNotBlank() }
-                    ?: CryptoUtil.generateSaltHex()
-                val cashierHash = existingSettings.cashierPinHash?.takeIf { it.isNotBlank() }
-                    ?: CryptoUtil.hashPin(CryptoUtil.DEFAULT_CASHIER_PIN, cashierSalt)
-                dao.upsertStoreSettings(
-                    existingSettings.copy(
-                        ownerPinHash = ownerHash,
-                        ownerPinSalt = ownerSalt,
-                        cashierPinHash = cashierHash,
-                        cashierPinSalt = cashierSalt
-                    )
-                )
-            }
-
-            if (dao.getAllCategories().isEmpty()) {
-                val catMinuman = dao.insertCategory(CategoryEntity(name = "Minuman"))
-                val catMakanan = dao.insertCategory(CategoryEntity(name = "Makanan"))
-                val catSnack = dao.insertCategory(CategoryEntity(name = "Snack & Roti"))
-
-                if (dao.getAllProducts().isEmpty()) {
-                    val now = System.currentTimeMillis()
-                    val seedProducts = listOf(
-                        ProductEntity(
-                            name = "Kopi",
-                            sku = "MN-001",
-                            categoryId = catMinuman,
-                            sellPrice = 8_000L,
-                            costPrice = 3_500L,
-                            unit = ProductUnits.PCS,
-                            trackStock = true,
-                            stock = 40.0,
-                            minStock = 10.0,
-                            imageKey = "img_prod_kopi",
-                            createdAt = now,
-                            updatedAt = now
-                        ),
-                        ProductEntity(
-                            name = "Roti",
-                            sku = "SN-001",
-                            categoryId = catSnack,
-                            sellPrice = 5_000L,
-                            costPrice = 2_500L,
-                            unit = ProductUnits.PCS,
-                            trackStock = true,
-                            stock = 25.0,
-                            minStock = 6.0,
-                            imageKey = "img_prod_roti",
-                            createdAt = now,
-                            updatedAt = now
-                        ),
-                        ProductEntity(
-                            name = "Teh",
-                            sku = "MN-002",
-                            categoryId = catMinuman,
-                            sellPrice = 4_000L,
-                            costPrice = 1_500L,
-                            unit = ProductUnits.PCS,
-                            trackStock = true,
-                            stock = 50.0,
-                            minStock = 10.0,
-                            imageKey = "img_prod_teh",
-                            createdAt = now,
-                            updatedAt = now
-                        ),
-                        ProductEntity(
-                            name = "Air Mineral",
-                            sku = "MN-003",
-                            categoryId = catMinuman,
-                            sellPrice = 3_000L,
-                            costPrice = 1_800L,
-                            unit = ProductUnits.PCS,
-                            trackStock = true,
-                            stock = 60.0,
-                            minStock = 12.0,
-                            imageKey = "",
-                            createdAt = now,
-                            updatedAt = now
-                        ),
-                        ProductEntity(
-                            name = "Nasi",
-                            sku = "MK-001",
-                            categoryId = catMakanan,
-                            sellPrice = 12_000L,
-                            costPrice = 6_000L,
-                            unit = ProductUnits.PCS,
-                            trackStock = true,
-                            stock = 30.0,
-                            minStock = 8.0,
-                            imageKey = "img_prod_nasi",
-                            createdAt = now,
-                            updatedAt = now
-                        )
-                    )
-                    for (prod in seedProducts) {
-                        val id = dao.insertProduct(prod)
-                        dao.insertStockMovement(
-                            StockMovementEntity(
-                                productId = id,
-                                productNameSnapshot = prod.name,
-                                type = StockMovementTypes.INITIAL,
-                                delta = prod.stock,
-                                beforeStock = 0.0,
-                                afterStock = prod.stock,
-                                reason = "Stok awal produk contoh",
-                                createdAt = now
-                            )
-                        )
-                    }
-                }
-            }
-
-            if (dao.getAllExpenseCategories().isEmpty()) {
-                val defaults = listOf(
+                // Kategori generik saja (bukan data usaha nyata).
+                dao.insertCategory(CategoryEntity(name = "Minuman"))
+                dao.insertCategory(CategoryEntity(name = "Makanan"))
+                dao.insertCategory(CategoryEntity(name = "Snack & Roti"))
+                val expenseDefaults = listOf(
                     "Bahan Baku",
                     "Operasional",
                     "Kemasan",
@@ -336,12 +218,41 @@ abstract class TenPosDatabase : RoomDatabase() {
                     "Peralatan",
                     "Lainnya"
                 )
-                dao.insertExpenseCategories(defaults.map { ExpenseCategoryEntity(name = it) })
+                dao.insertExpenseCategories(expenseDefaults.map { ExpenseCategoryEntity(name = it) })
+                dao.insertCoaAccounts(DefaultCoaSeed.accounts())
+                return
             }
 
-            if (dao.getAllCoaAccounts().isEmpty()) {
-                dao.insertCoaAccounts(DefaultCoaSeed.accounts())
+            // Instalasi lama: bersihkan identitas contoh bawaan versi lama hanya
+            // bila seluruh field masih persis sama dengan bawaan lama. Data yang
+            // sudah diubah pengguna tidak disentuh.
+            if (
+                existingSettings.storeName == LEGACY_SAMPLE_STORE_NAME &&
+                existingSettings.storeAddress == LEGACY_SAMPLE_ADDRESS &&
+                existingSettings.storePhone == LEGACY_SAMPLE_PHONE &&
+                existingSettings.bankName == LEGACY_SAMPLE_BANK &&
+                existingSettings.bankAccountNumber == LEGACY_SAMPLE_ACCOUNT &&
+                existingSettings.bankAccountHolder == LEGACY_SAMPLE_STORE_NAME
+            ) {
+                dao.upsertStoreSettings(
+                    existingSettings.copy(
+                        storeName = "",
+                        storeAddress = "",
+                        storePhone = "",
+                        bankName = "",
+                        bankAccountNumber = "",
+                        bankAccountHolder = ""
+                    )
+                )
             }
         }
+
+        // Nilai bawaan versi lama, hanya untuk mendeteksi dan membersihkan
+        // identitas contoh pada instalasi lama. Bukan data yang dipakai aplikasi.
+        private const val LEGACY_SAMPLE_STORE_NAME = "TenPOS Store"
+        private const val LEGACY_SAMPLE_ADDRESS = "Jl. Merdeka No. 10, Bandung"
+        private const val LEGACY_SAMPLE_PHONE = "0812-3456-7890"
+        private const val LEGACY_SAMPLE_BANK = "BCA"
+        private const val LEGACY_SAMPLE_ACCOUNT = "1234567890"
     }
 }

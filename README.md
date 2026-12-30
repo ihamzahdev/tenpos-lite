@@ -13,6 +13,7 @@ Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yan
 - Pemindaian nota melalui OCR di perangkat menggunakan ML Kit.
 - Backup/restore terenkripsi melalui pemilih berkas Android (*Storage Access Framework*); penyimpanan Drive dapat dipilih apabila tersedia di perangkat. Bukan sinkronisasi otomatis ke Google Drive.
 - Dukungan cetak ke printer Bluetooth ESC/POS, bergantung kompatibilitas printer/perangkat.
+- Instalasi baru mulai kosong lewat onboarding: Owner membuat PIN sendiri, tidak ada PIN bawaan dan tidak ada produk/rekening contoh yang terpasang otomatis. Produk contoh berlabel [Contoh] hanya dimuat bila dipilih.
 - Slot promosi internal: **konfigurasi JSON masih contoh lokal**. Pengambilan konfigurasi jarak jauh dan SDK AdMob belum diimplementasikan.
 
 ## Unduh APK
@@ -22,9 +23,9 @@ Tautan resmi Lynk.id akan ditambahkan setelah APK release ditandatangani, lulus 
 ## Build dari source
 
 1. Instal JDK 17 atau versi yang kompatibel dengan AGP yang dipakai, beserta Android SDK. Alternatif: jalankan **GitHub Actions**.
-2. Buka tab **Actions → Build TenPOS Lite APK → Run workflow** atau push perubahan ke `main`.
-3. Setelah workflow sukses, unduh artifact `TenPOS-Lite-debug` untuk pengujian saja.
-4. Signed release membutuhkan empat GitHub Actions Secrets. Lihat [Panduan build dan distribusi](BUILD_APK_DAN_DISTRIBUSI.md).
+2. Buka tab **Actions → CI TenPOS Lite → Run workflow**, push ke `main`, atau buka Pull Request ke `main`. CI menjalankan unit test dan build APK debug.
+3. Setelah workflow sukses, unduh artifact `TenPOS-Lite-debug` untuk pengujian internal saja.
+4. Signed release memakai workflow terpisah **Release TenPOS Lite (signed APK)** dan membutuhkan empat GitHub Actions Secrets. Workflow rilis gagal bila secret atau APK signed tidak ada. Lihat [Panduan build dan distribusi](BUILD_APK_DAN_DISTRIBUSI.md).
 
 **Application ID:** `com.ihamzah.tenposlite` (tetapkan sebelum distribusi pertama dan jangan diganti setelah pengguna memasang APK).
 

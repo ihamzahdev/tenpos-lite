@@ -1,6 +1,7 @@
 package com.ihamzah.tenposlite.util
 
 import android.util.Base64
+import com.ihamzah.tenposlite.BuildConfig
 import com.ihamzah.tenposlite.data.BackupHistoryEntity
 import com.ihamzah.tenposlite.data.BackupPayloadData
 import com.ihamzah.tenposlite.data.CategoryEntity
@@ -20,9 +21,7 @@ import org.json.JSONObject
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
 data class DecryptedBackupPreview(
@@ -40,33 +39,105 @@ object CryptoUtil {
     private const val IV_BYTES = 12
     private const val GCM_TAG_BITS = 128
 
-    const val DEFAULT_OWNER_PIN = "123456"
-    const val DEFAULT_CASHIER_PIN = "111111"
 
-    // --- PIN Hashing (Salted SHA-256) ---
+    // Batas keamanan file backup agar file rusak/berniat jahat tidak membuat
+    // aplikasi membaca atau bekerja tanpa batas.
+    const val MAX_BACKUP_FILE_BYTES = 64 * 1024 * 1024
+    private const val MIN_PBKDF2_ITERATIONS = 10_000
+    private const val MAX_PBKDF2_ITERATIONS = 600_000
+    private const val PIN_PBKDF2_ITERATIONS = 60_000
+    private const val PIN_HASH_PREFIX = "pbkdf2"
+
+    // --- PIN Hashing (PBKDF2-HMAC-SHA256, format lama tetap bisa diverifikasi) ---
     fun generateSaltHex(bytes: Int = 16): String {
         val salt = ByteArray(bytes)
         SecureRandom().nextBytes(salt)
         return salt.toHex()
     }
 
+    /**
+     * Hash PIN baru memakai PBKDF2-HMAC-SHA256.
+     * Format tersimpan: "pbkdf2$<iterasi>$<hex>".
+     */
     fun hashPin(pin: String, saltHex: String): String {
-        val md = MessageDigest.getInstance("SHA-256")
-        val input = "$saltHex:$pin".toByteArray(Charsets.UTF_8)
-        return md.digest(input).toHex()
+        val salt = hexToBytes(saltHex)
+        val hashHex = pbkdf2HmacSha256(pin, salt, PIN_PBKDF2_ITERATIONS, KEY_LENGTH_BITS / 8).toHex()
+        return "$PIN_HASH_PREFIX\$$PIN_PBKDF2_ITERATIONS\$$hashHex"
     }
 
-    fun verifyPin(pin: String, expectedHash: String?, saltHex: String?): Boolean {
-        if (expectedHash.isNullOrBlank() || saltHex.isNullOrBlank()) return true
-        val actual = hashPin(pin, saltHex)
-        return MessageDigest.isEqual(actual.toByteArray(Charsets.UTF_8), expectedHash.toByteArray(Charsets.UTF_8))
+    /**
+     * PBKDF2-HMAC-SHA256 manual memakai Mac, karena SecretKeyFactory
+     * "PBKDF2WithHmacSHA256" baru tersedia di API 26 sedangkan minSdk aplikasi 24.
+     * Kata sandi diubah per karakter ke byte rendah, sama seperti PBEKeySpec,
+     * agar file backup lama tetap bisa dibuka.
+     */
+    private fun pbkdf2HmacSha256(
+        password: String,
+        salt: ByteArray,
+        iterations: Int,
+        keyLengthBytes: Int
+    ): ByteArray {
+        val passwordBytes = ByteArray(password.length) { i -> (password[i].code and 0xFF).toByte() }
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(passwordBytes, "HmacSHA256"))
+        val hashLength = mac.macLength
+        val blockCount = (keyLengthBytes + hashLength - 1) / hashLength
+        val derived = ByteArray(blockCount * hashLength)
+        for (block in 1..blockCount) {
+            mac.update(salt)
+            mac.update(byteArrayOf(
+                (block ushr 24).toByte(), (block ushr 16).toByte(),
+                (block ushr 8).toByte(), block.toByte()
+            ))
+            var u = mac.doFinal()
+            val t = u.copyOf()
+            for (i in 1 until iterations) {
+                u = mac.doFinal(u)
+                for (j in t.indices) {
+                    t[j] = (t[j].toInt() xor u[j].toInt()).toByte()
+                }
+            }
+            System.arraycopy(t, 0, derived, (block - 1) * hashLength, hashLength)
+        }
+        return derived.copyOf(keyLengthBytes)
     }
 
-    /** Strictly verifies a PIN, returning false if hash/salt is missing or mismatched. */
+    /** True bila hash tersimpan masih format lama (SHA-256 satu putaran). */
+    fun pinHashNeedsUpgrade(expectedHash: String?): Boolean =
+        !expectedHash.isNullOrBlank() && !expectedHash.startsWith("$PIN_HASH_PREFIX$")
+
+    /**
+     * Verifikasi PIN secara strict: hash/salt kosong selalu false.
+     * Mendukung format baru PBKDF2 dan format lama SHA-256 agar instalasi
+     * lama dan backup lama tetap bisa login, lalu hash di-upgrade saat
+     * login berhasil.
+     */
     fun verifyPinStrict(pin: String, expectedHash: String?, saltHex: String?): Boolean {
         if (pin.isBlank() || expectedHash.isNullOrBlank() || saltHex.isNullOrBlank()) return false
-        val actual = hashPin(pin, saltHex)
-        return MessageDigest.isEqual(actual.toByteArray(Charsets.UTF_8), expectedHash.toByteArray(Charsets.UTF_8))
+        val actual = if (expectedHash.startsWith("$PIN_HASH_PREFIX$")) {
+            val parts = expectedHash.split("$")
+            if (parts.size != 3) return false
+            val iterations = parts[1].toIntOrNull() ?: return false
+            if (iterations !in 1_000..MAX_PBKDF2_ITERATIONS) return false
+            "$PIN_HASH_PREFIX\$$iterations\$" +
+                pbkdf2HmacSha256(pin, hexToBytes(saltHex), iterations, KEY_LENGTH_BITS / 8).toHex()
+        } else {
+            // Format lama: SHA-256("$saltHex:$pin").
+            val md = MessageDigest.getInstance("SHA-256")
+            md.digest("$saltHex:$pin".toByteArray(Charsets.UTF_8)).toHex()
+        }
+        return MessageDigest.isEqual(
+            actual.toByteArray(Charsets.UTF_8),
+            expectedHash.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val clean = hex.trim()
+        require(clean.length % 2 == 0) { "Salt tidak valid." }
+        return ByteArray(clean.length / 2) { i ->
+            clean.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
     }
 
     fun sha256Hex(text: String): String {
@@ -83,8 +154,8 @@ object CryptoUtil {
 
         val manifest = JSONObject().apply {
             put("app", "TenPOS")
-            put("formatVersion", 1)
-            put("appVersion", "1.0")
+            put("formatVersion", 2)
+            put("appVersion", BuildConfig.VERSION_NAME)
             put("createdAt", createdAt)
             put("totalRecords", data.totalRecordCount())
             put("productsCount", data.products.size)
@@ -108,7 +179,7 @@ object CryptoUtil {
 
         val envelope = JSONObject().apply {
             put("format", "TENPOS_ENCRYPTED_BACKUP")
-            put("version", 1)
+            put("version", 2)
             put("kdf", "PBKDF2WithHmacSHA256")
             put("iterations", PBKDF2_ITERATIONS)
             put("cipher", "AES-256-GCM")
@@ -121,15 +192,40 @@ object CryptoUtil {
     }
 
     fun decryptBackup(fileBytes: ByteArray, passphrase: String): DecryptedBackupPreview {
+        require(fileBytes.isNotEmpty()) { "File cadangan kosong." }
+        require(fileBytes.size <= MAX_BACKUP_FILE_BYTES) {
+            "File cadangan terlalu besar (maksimal ${MAX_BACKUP_FILE_BYTES / (1024 * 1024)} MB)."
+        }
         val raw = String(fileBytes, Charsets.UTF_8)
         val envelope = JSONObject(raw)
         val format = envelope.optString("format")
         require(format == "TENPOS_ENCRYPTED_BACKUP") { "Format file backup tidak dikenali." }
-
-        val salt = Base64.decode(envelope.getString("salt"), Base64.NO_WRAP)
-        val iv = Base64.decode(envelope.getString("iv"), Base64.NO_WRAP)
-        val ciphertext = Base64.decode(envelope.getString("ciphertext"), Base64.NO_WRAP)
+        val version = envelope.optInt("version", 1)
+        require(version in 1..2) { "Versi file cadangan tidak didukung." }
+        require(envelope.optString("kdf", "PBKDF2WithHmacSHA256") == "PBKDF2WithHmacSHA256") {
+            "Metode kunci file cadangan tidak didukung."
+        }
+        require(envelope.optString("cipher", "AES-256-GCM") == "AES-256-GCM") {
+            "Metode enkripsi file cadangan tidak didukung."
+        }
         val iterations = envelope.optInt("iterations", PBKDF2_ITERATIONS)
+        require(iterations in MIN_PBKDF2_ITERATIONS..MAX_PBKDF2_ITERATIONS) {
+            "Parameter keamanan file cadangan tidak wajar."
+        }
+        val saltText = envelope.getString("salt")
+        val ivText = envelope.getString("iv")
+        val ciphertextText = envelope.getString("ciphertext")
+        require(saltText.length <= 128 && ivText.length <= 64) {
+            "Parameter keamanan file cadangan tidak wajar."
+        }
+        require(ciphertextText.length <= MAX_BACKUP_FILE_BYTES) {
+            "File cadangan terlalu besar."
+        }
+        val salt = Base64.decode(saltText, Base64.NO_WRAP)
+        val iv = Base64.decode(ivText, Base64.NO_WRAP)
+        require(salt.size in 16..64) { "Parameter keamanan file cadangan tidak wajar." }
+        require(iv.size in 12..16) { "Parameter keamanan file cadangan tidak wajar." }
+        val ciphertext = Base64.decode(ciphertextText, Base64.NO_WRAP)
 
         val secretKey = deriveAesKey(passphrase, salt, iterations)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -138,6 +234,9 @@ object CryptoUtil {
 
         val inner = JSONObject(String(plainBytes, Charsets.UTF_8))
         val manifest = inner.getJSONObject("manifest")
+        require(manifest.optInt("formatVersion", 1) in 1..2) {
+            "Versi isi file cadangan tidak didukung."
+        }
         val expectedChecksum = inner.getString("checksumSha256")
         val dataJson = inner.getJSONObject("data")
         val actualChecksum = sha256Hex(dataJson.toString())
@@ -145,9 +244,10 @@ object CryptoUtil {
         require(expectedChecksum == actualChecksum) { "Checksum tidak cocok! File backup kemungkinan rusak." }
 
         val payload = deserializeData(dataJson)
+        BackupValidator.validate(payload)
         return DecryptedBackupPreview(
             backupDateMillis = manifest.optLong("createdAt", System.currentTimeMillis()),
-            appVersion = manifest.optString("appVersion", "1.0"),
+            appVersion = manifest.optString("appVersion", ""),
             checksumShort = actualChecksum.take(12).uppercase(),
             totalRecords = payload.totalRecordCount(),
             data = payload
@@ -155,9 +255,7 @@ object CryptoUtil {
     }
 
     private fun deriveAesKey(passphrase: String, salt: ByteArray, iterations: Int = PBKDF2_ITERATIONS): SecretKeySpec {
-        val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, KEY_LENGTH_BITS)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        val keyBytes = factory.generateSecret(spec).encoded
+        val keyBytes = pbkdf2HmacSha256(passphrase, salt, iterations, KEY_LENGTH_BITS / 8)
         return SecretKeySpec(keyBytes, "AES")
     }
 
@@ -288,6 +386,11 @@ object CryptoUtil {
             put("cashierPinHash", s.cashierPinHash ?: JSONObject.NULL)
             put("cashierPinSalt", s.cashierPinSalt ?: JSONObject.NULL)
             put("requirePinLoginOnLaunch", s.requirePinLoginOnLaunch)
+            put("onboardingCompleted", s.onboardingCompleted)
+            put("pinChangeRequired", s.pinChangeRequired)
+        })
+        put("embedded_images", JSONObject().apply {
+            d.embeddedImages.forEach { (path, base64) -> put(path, base64) }
         })
         put("backup_history", JSONArray().apply {
             d.backupHistory.forEach {
@@ -432,7 +535,7 @@ object CryptoUtil {
         val s = json.getJSONObject("store_settings")
         val settings = StoreSettingsEntity(
             id = 1,
-            storeName = s.optString("storeName", "TenPOS Store"),
+            storeName = s.optString("storeName", ""),
             storeAddress = s.optString("storeAddress"),
             storePhone = s.optString("storePhone"),
             receiptFooter = s.optString("receiptFooter", "Terima kasih sudah berbelanja!"),
@@ -456,7 +559,11 @@ object CryptoUtil {
             ownerPinSalt = if (!s.has("ownerPinSalt") || s.isNull("ownerPinSalt")) null else s.getString("ownerPinSalt"),
             cashierPinHash = if (!s.has("cashierPinHash") || s.isNull("cashierPinHash")) null else s.getString("cashierPinHash"),
             cashierPinSalt = if (!s.has("cashierPinSalt") || s.isNull("cashierPinSalt")) null else s.getString("cashierPinSalt"),
-            requirePinLoginOnLaunch = s.optBoolean("requirePinLoginOnLaunch", true)
+            requirePinLoginOnLaunch = s.optBoolean("requirePinLoginOnLaunch", true),
+            // Backup lama dibuat dari aplikasi yang sudah terpasang, jadi
+            // onboarding dianggap selesai; PIN lama wajib diganti sekali.
+            onboardingCompleted = s.optBoolean("onboardingCompleted", true),
+            pinChangeRequired = s.optBoolean("pinChangeRequired", true)
         )
         val backupHistory = json.getJSONArray("backup_history").mapObj {
             BackupHistoryEntity(
@@ -498,6 +605,15 @@ object CryptoUtil {
                 createdAt = it.optLong("createdAt")
             )
         } ?: emptyList()
+        val embeddedImages = json.optJSONObject("embedded_images")?.let { obj ->
+            val map = mutableMapOf<String, String>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                map[key] = obj.optString(key)
+            }
+            map
+        } ?: emptyMap()
         return BackupPayloadData(
             categories = categories,
             products = products,
@@ -511,7 +627,8 @@ object CryptoUtil {
             backupHistory = backupHistory,
             promos = promos,
             customers = customers,
-            coaAccounts = coaAccounts
+            coaAccounts = coaAccounts,
+            embeddedImages = embeddedImages
         )
     }
 

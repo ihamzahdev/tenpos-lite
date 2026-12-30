@@ -1,6 +1,5 @@
 package com.ihamzah.tenposlite.data
 
-import com.ihamzah.tenposlite.util.Formatters
 import kotlinx.coroutines.flow.Flow
 
 class TenPosRepository(private val dao: TenPosDao) {
@@ -22,35 +21,23 @@ class TenPosRepository(private val dao: TenPosDao) {
         TenPosDatabase.seedIfEmpty(dao)
     }
 
-    suspend fun generateInvoiceNumber(now: Long = System.currentTimeMillis()): String {
-        val (startOfDay, endOfDay) = Formatters.dayBounds(now)
-        val seq = dao.countSalesInRange(startOfDay, endOfDay) + 1
-        return Formatters.buildInvoiceNumber(seq, now)
-    }
-
     suspend fun completeSale(
         cartItems: List<CartItem>,
         paymentMethod: String,
         paidAmount: Long,
         note: String,
-        allowNegativeStock: Boolean,
         appliedDiscount: AppliedDiscount? = null,
         customerName: String? = null,
         customerPhone: String? = null
     ): SaleWithItems {
-        val now = System.currentTimeMillis()
-        val invoice = generateInvoiceNumber(now)
         return dao.completeSaleAtomic(
-            invoiceNumber = invoice,
             cartItems = cartItems,
             paymentMethod = paymentMethod,
             paidAmount = paidAmount,
             note = note,
-            allowNegativeStock = allowNegativeStock,
             appliedDiscount = appliedDiscount,
             customerName = customerName,
-            customerPhone = customerPhone,
-            now = now
+            customerPhone = customerPhone
         )
     }
 
@@ -81,26 +68,7 @@ class TenPosRepository(private val dao: TenPosDao) {
     }
 
     suspend fun saveProduct(product: ProductEntity, isNew: Boolean, initialReason: String = "Stok awal produk") {
-        val now = System.currentTimeMillis()
-        if (isNew) {
-            val id = dao.insertProduct(product.copy(createdAt = now, updatedAt = now))
-            if (product.trackStock && product.stock != 0.0) {
-                dao.insertStockMovement(
-                    StockMovementEntity(
-                        productId = id,
-                        productNameSnapshot = product.name,
-                        type = StockMovementTypes.INITIAL,
-                        delta = product.stock,
-                        beforeStock = 0.0,
-                        afterStock = product.stock,
-                        reason = initialReason,
-                        createdAt = now
-                    )
-                )
-            }
-        } else {
-            dao.updateProduct(product.copy(updatedAt = now))
-        }
+        dao.saveProductAtomic(product, isNew, initialReason)
     }
 
     suspend fun canDeleteProductPermanently(productId: Long): Boolean {
@@ -108,18 +76,25 @@ class TenPosRepository(private val dao: TenPosDao) {
     }
 
     suspend fun deleteOrDeactivateProduct(product: ProductEntity): Boolean {
-        return if (canDeleteProductPermanently(product.id)) {
-            dao.deleteProduct(product)
+        val fresh = dao.getProductById(product.id) ?: return true
+        return if (canDeleteProductPermanently(fresh.id)) {
+            dao.deleteStockMovementsForProduct(fresh.id)
+            dao.deleteProduct(fresh)
             true // permanently deleted
         } else {
-            dao.updateProduct(product.copy(isActive = false, updatedAt = System.currentTimeMillis()))
+            dao.updateProductActive(fresh.id, false, System.currentTimeMillis())
             false // deactivated instead
         }
     }
 
     suspend fun toggleProductActive(product: ProductEntity) {
-        dao.updateProduct(product.copy(isActive = !product.isActive, updatedAt = System.currentTimeMillis()))
+        val fresh = dao.getProductById(product.id) ?: return
+        dao.updateProductActive(fresh.id, !fresh.isActive, System.currentTimeMillis())
     }
+
+    suspend fun loadSampleData(): Int = dao.insertSampleDataAtomic()
+
+    suspend fun deleteSampleData(): Int = dao.deleteSampleDataAtomic()
 
     suspend fun adjustStock(productId: Long, newStock: Double, reason: String) {
         dao.adjustStockAtomic(productId, newStock, reason)
@@ -349,7 +324,9 @@ data class BackupPayloadData(
     val backupHistory: List<BackupHistoryEntity>,
     val promos: List<PromoEntity> = emptyList(),
     val customers: List<CustomerEntity> = emptyList(),
-    val coaAccounts: List<CoaAccountEntity> = emptyList()
+    val coaAccounts: List<CoaAccountEntity> = emptyList(),
+    /** Gambar ter-embed: kunci = path asal, nilai = base64 isi file. */
+    val embeddedImages: Map<String, String> = emptyMap()
 ) {
     fun totalRecordCount(): Int =
         categories.size + products.size + sales.size + saleItems.size +

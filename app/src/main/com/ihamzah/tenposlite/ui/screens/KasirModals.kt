@@ -181,7 +181,7 @@ fun CheckoutModalDialog(
                 val p = selectedPromo
                 if (p != null && subtotal >= p.minPurchase) {
                     val amt = ContactImportUtil.calculateDiscountAmount(subtotal, p.discountType, p.discountValue)
-                    if (amt > 0L) AppliedDiscount(p.name, p.discountType, p.discountValue, amt) else null
+                    if (amt > 0L) AppliedDiscount(p.name, p.discountType, p.discountValue, amt, minPurchase = p.minPurchase) else null
                 } else null
             }
             else -> null

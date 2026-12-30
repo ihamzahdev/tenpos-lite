@@ -1,5 +1,6 @@
 package com.ihamzah.tenposlite.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -372,16 +373,16 @@ data class CashEntryEntity(
 @Entity(tableName = "store_settings")
 data class StoreSettingsEntity(
     @PrimaryKey val id: Int = 1,
-    val storeName: String = "TenPOS Store",
-    val storeAddress: String = "Jl. Merdeka No. 10, Bandung",
-    val storePhone: String = "0812-3456-7890",
+    val storeName: String = "",
+    val storeAddress: String = "",
+    val storePhone: String = "",
     val receiptFooter: String = "Terima kasih sudah berbelanja!",
     val showLogoOnReceipt: Boolean = true,
     val autoPrintReceipt: Boolean = false,
     val qrisImagePath: String? = null,
-    val bankName: String = "BCA",
-    val bankAccountNumber: String = "1234567890",
-    val bankAccountHolder: String = "TenPOS Store",
+    val bankName: String = "",
+    val bankAccountNumber: String = "",
+    val bankAccountHolder: String = "",
     val allowNegativeStock: Boolean = false,
     val paperWidthMm: Int = 58, // 58 or 80
     val pinHash: String? = null, // salted SHA-256 hex
@@ -396,7 +397,24 @@ data class StoreSettingsEntity(
     val ownerPinSalt: String? = null,
     val cashierPinHash: String? = null,
     val cashierPinSalt: String? = null,
-    val requirePinLoginOnLaunch: Boolean = true
+    val requirePinLoginOnLaunch: Boolean = true,
+    // Instalasi lama (migrasi) dianggap sudah onboarding; instalasi baru
+    // dibuat eksplisit dengan false oleh seed lalu diisi lewat onboarding.
+    @ColumnInfo(defaultValue = "1")
+    val onboardingCompleted: Boolean = false,
+    // Instalasi lama wajib mengganti PIN sekali setelah upgrade karena PIN
+    // bawaan versi lama tidak bisa dideteksi tanpa menanam nilainya di kode.
+    @ColumnInfo(defaultValue = "1")
+    val pinChangeRequired: Boolean = true,
+    // Lockout PIN dipersist agar tidak reset hanya dengan force-stop aplikasi.
+    @ColumnInfo(defaultValue = "0")
+    val ownerPinFailedAttempts: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val ownerPinLockedUntilMs: Long = 0L,
+    @ColumnInfo(defaultValue = "0")
+    val cashierPinFailedAttempts: Int = 0,
+    @ColumnInfo(defaultValue = "0")
+    val cashierPinLockedUntilMs: Long = 0L
 )
 
 @Entity(
@@ -429,7 +447,8 @@ data class AppliedDiscount(
     val name: String,
     val type: String, // PERCENT or FIXED
     val value: Long,
-    val amount: Long
+    val amount: Long,
+    val minPurchase: Long = 0L
 )
 
 @Entity(tableName = "backup_history")

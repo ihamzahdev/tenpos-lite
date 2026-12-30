@@ -13,6 +13,8 @@ import com.ihamzah.tenposlite.ui.theme.TenPosTheme
 import com.ihamzah.tenposlite.viewmodel.TenPosViewModel
 
 class MainActivity : ComponentActivity() {
+    private lateinit var viewModel: TenPosViewModel
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -28,7 +30,7 @@ class MainActivity : ComponentActivity() {
 
         val db = TenPosDatabase.getInstance(applicationContext)
         val repository = TenPosRepository(db.tenPosDao())
-        val viewModel = ViewModelProvider(
+        viewModel = ViewModelProvider(
             this,
             TenPosViewModel.Factory(repository)
         )[TenPosViewModel::class.java]
@@ -38,5 +40,15 @@ class MainActivity : ComponentActivity() {
                 TenPosApp(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::viewModel.isInitialized) viewModel.onAppBackgrounded()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::viewModel.isInitialized) viewModel.onAppForegrounded()
     }
 }

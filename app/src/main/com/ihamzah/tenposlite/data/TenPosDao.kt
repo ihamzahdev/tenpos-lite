@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.ihamzah.tenposlite.util.Formatters
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -46,7 +47,7 @@ interface TenPosDao {
     @Query("SELECT * FROM products WHERE id = :id LIMIT 1")
     suspend fun getProductById(id: Long): ProductEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertProduct(product: ProductEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -60,6 +61,9 @@ interface TenPosDao {
 
     @Query("SELECT COUNT(*) FROM sale_items WHERE productId = :productId")
     suspend fun countSalesForProduct(productId: Long): Int
+
+    @Query("UPDATE products SET isActive = :isActive, updatedAt = :updatedAt WHERE id = :productId")
+    suspend fun updateProductActive(productId: Long, isActive: Boolean, updatedAt: Long)
 
     @Query("DELETE FROM products")
     suspend fun clearProducts()
@@ -77,7 +81,16 @@ interface TenPosDao {
     @Query("SELECT COUNT(*) FROM sales WHERE createdAt >= :startOfDay AND createdAt < :endOfDay")
     suspend fun countSalesInRange(startOfDay: Long, endOfDay: Long): Int
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Query("SELECT COUNT(*) FROM sales WHERE invoiceNumber = :invoiceNumber")
+    suspend fun countSalesByInvoice(invoiceNumber: String): Int
+
+    @Query(
+        "UPDATE sales SET status = 'VOID', voidReason = :reason, voidedAt = :voidedAt, " +
+            "voidApprovedBy = :approvedBy WHERE id = :saleId AND status = 'PAID'"
+    )
+    suspend fun markSaleVoidIfPaid(saleId: Long, reason: String, voidedAt: Long, approvedBy: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSale(sale: SaleEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -112,11 +125,17 @@ interface TenPosDao {
     @Query("SELECT * FROM stock_movements ORDER BY createdAt DESC")
     suspend fun getAllStockMovements(): List<StockMovementEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertStockMovement(movement: StockMovementEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStockMovements(movements: List<StockMovementEntity>)
+
+    @Query("DELETE FROM stock_movements WHERE productId = :productId")
+    suspend fun deleteStockMovementsForProduct(productId: Long)
+
+    @Query("SELECT * FROM stock_movements WHERE referenceId = :referenceId AND type = :type ORDER BY id ASC")
+    suspend fun getStockMovementsByReference(referenceId: String, type: String): List<StockMovementEntity>
 
     @Query("DELETE FROM stock_movements")
     suspend fun clearStockMovements()
@@ -172,7 +191,7 @@ interface TenPosDao {
     @Query("SELECT * FROM cash_entries WHERE referenceId = :referenceId LIMIT 1")
     suspend fun getCashEntryByReference(referenceId: String): CashEntryEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCashEntry(entry: CashEntryEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -288,39 +307,52 @@ interface TenPosDao {
     // --- Atomic Transactions ---
     @Transaction
     suspend fun completeSaleAtomic(
-        invoiceNumber: String,
         cartItems: List<CartItem>,
         paymentMethod: String,
         paidAmount: Long,
         note: String,
-        allowNegativeStock: Boolean,
         appliedDiscount: AppliedDiscount? = null,
         customerName: String? = null,
         customerPhone: String? = null,
         now: Long = System.currentTimeMillis()
     ): SaleWithItems {
-        // Validate stocks fresh from DB inside transaction
+        CheckoutValidator.validatePaymentMethod(paymentMethod)
+        val aggregated = CheckoutValidator.aggregateCart(cartItems)
+        val allowNegativeStock = getStoreSettings()?.allowNegativeStock ?: false
+
+        // Validasi produk dan stok segar dari database di dalam transaksi.
         val verifiedProducts = mutableMapOf<Long, ProductEntity>()
-        for (item in cartItems) {
+        for (item in aggregated) {
             val fresh = getProductById(item.product.id)
                 ?: throw IllegalStateException("Produk '${item.product.name}' tidak ditemukan.")
+            require(fresh.isActive) { "Produk '${fresh.name}' sedang nonaktif dan tidak bisa dijual." }
+            require(fresh.sellPrice > 0L) { "Harga produk '${fresh.name}' tidak valid." }
             if (fresh.trackStock && !allowNegativeStock && (fresh.stock - item.qty) < -1e-6) {
                 throw IllegalStateException("Stok '${fresh.name}' tidak cukup (sisa ${fresh.stock}).")
             }
             verifiedProducts[fresh.id] = fresh
         }
 
-        val subtotalAmount = cartItems.sumOf { Math.round(verifiedProducts[it.product.id]!!.sellPrice * it.qty) }
-        val discountAmount = appliedDiscount?.let { disc ->
-            when (disc.type) {
-                DiscountTypes.PERCENT -> Math.round(subtotalAmount * (disc.value.coerceIn(0L, 100L) / 100.0))
-                DiscountTypes.FIXED -> disc.value.coerceIn(0L, subtotalAmount)
-                else -> disc.amount.coerceIn(0L, subtotalAmount)
-            }
-        }?.coerceIn(0L, subtotalAmount) ?: 0L
-        val totalAmount = (subtotalAmount - discountAmount).coerceAtLeast(0L)
+        val subtotalAmount = aggregated.sumOf {
+            Math.round(verifiedProducts[it.product.id]!!.sellPrice * it.qty)
+        }
+        val discountAmount = CheckoutValidator.discountAmount(subtotalAmount, appliedDiscount)
+        val totalAmount = subtotalAmount - discountAmount
+        CheckoutValidator.validateCashPayment(paymentMethod, paidAmount, totalAmount)
         val actualPaid = if (paymentMethod == PaymentMethods.TUNAI) paidAmount else totalAmount
-        val change = if (paymentMethod == PaymentMethods.TUNAI) (actualPaid - totalAmount).coerceAtLeast(0L) else 0L
+        val change = if (paymentMethod == PaymentMethods.TUNAI) actualPaid - totalAmount else 0L
+
+        // Nomor invoice dibuat di dalam transaksi yang sama dan dicek unik.
+        val (startOfDay, endOfDay) = Formatters.dayBounds(now)
+        var seq = countSalesInRange(startOfDay, endOfDay) + 1
+        var invoiceNumber = Formatters.buildInvoiceNumber(seq, now)
+        var attempts = 0
+        while (countSalesByInvoice(invoiceNumber) > 0) {
+            attempts += 1
+            require(attempts <= 20) { "Gagal membuat nomor invoice unik. Coba lagi." }
+            seq += 1
+            invoiceNumber = Formatters.buildInvoiceNumber(seq, now)
+        }
 
         val sale = SaleEntity(
             invoiceNumber = invoiceNumber,
@@ -339,10 +371,11 @@ interface TenPosDao {
             customerName = customerName?.trim()?.ifBlank { null },
             customerPhone = customerPhone?.trim()?.ifBlank { null }
         )
+        // Insert ABORT: tabrakan invoice menolak transaksi baru, tidak menimpa lama.
         val saleId = insertSale(sale)
 
         val saleItems = mutableListOf<SaleItemEntity>()
-        for (item in cartItems) {
+        for (item in aggregated) {
             val prod = verifiedProducts[item.product.id]!!
             val subtotal = Math.round(prod.sellPrice * item.qty)
             saleItems += SaleItemEntity(
@@ -356,7 +389,7 @@ interface TenPosDao {
                 subtotal = subtotal
             )
             if (prod.trackStock) {
-                val after = ((prod.stock - item.qty) * 1000.0).let { Math.round(it) / 1000.0 }
+                val after = CheckoutValidator.roundQty(prod.stock - item.qty)
                 updateProduct(prod.copy(stock = after, updatedAt = now))
                 insertStockMovement(
                     StockMovementEntity(
@@ -375,18 +408,20 @@ interface TenPosDao {
         }
         insertSaleItems(saleItems)
 
-        val channel = if (paymentMethod == PaymentMethods.TUNAI) CashChannels.TUNAI else CashChannels.NON_TUNAI
-        insertCashEntry(
-            CashEntryEntity(
-                type = CashEntryTypes.PENJUALAN,
-                direction = "IN",
-                channel = channel,
-                amount = totalAmount,
-                description = "Penjualan $invoiceNumber (${PaymentMethods.label(paymentMethod)})",
-                referenceId = invoiceNumber,
-                createdAt = now
+        if (totalAmount > 0L) {
+            val channel = if (paymentMethod == PaymentMethods.TUNAI) CashChannels.TUNAI else CashChannels.NON_TUNAI
+            insertCashEntry(
+                CashEntryEntity(
+                    type = CashEntryTypes.PENJUALAN,
+                    direction = "IN",
+                    channel = channel,
+                    amount = totalAmount,
+                    description = "Penjualan $invoiceNumber (${PaymentMethods.label(paymentMethod)})",
+                    referenceId = invoiceNumber,
+                    createdAt = now
+                )
             )
-        )
+        }
 
         return SaleWithItems(sale = sale.copy(id = saleId), items = saleItems)
     }
@@ -398,34 +433,58 @@ interface TenPosDao {
         approvedBy: String? = "Owner",
         now: Long = System.currentTimeMillis()
     ) {
+        val cleanReason = reason.trim()
+        require(cleanReason.isNotEmpty()) { "Alasan pembatalan wajib diisi." }
         val sale = getSaleById(saleId) ?: throw IllegalStateException("Transaksi tidak ditemukan.")
         if (sale.status == SaleStatuses.VOID) return
-        val items = getItemsForSale(saleId)
         val approver = approvedBy?.trim()?.takeIf { it.isNotBlank() } ?: "Owner"
 
-        updateSale(
-            sale.copy(
-                status = SaleStatuses.VOID,
-                voidReason = reason.trim(),
-                voidedAt = now,
-                voidApprovedBy = approver
-            )
-        )
+        // Tepat satu kali: hanya transaksi PAID yang bisa berubah menjadi VOID.
+        val updated = markSaleVoidIfPaid(saleId, cleanReason, now, approver)
+        if (updated == 0) return
 
-        for (item in items) {
-            val prod = getProductById(item.productId) ?: continue
-            if (prod.trackStock) {
-                val after = ((prod.stock + item.qty) * 1000.0).let { Math.round(it) / 1000.0 }
+        // Stok dikembalikan berdasarkan mutasi SALE yang benar-benar mengurangi
+        // stok saat penjualan. Aturan ini konsisten walau trackStock diubah
+        // setelah penjualan: yang dulu dikurangi, itu yang dikembalikan.
+        val saleMovements = getStockMovementsByReference(sale.invoiceNumber, StockMovementTypes.SALE)
+        val returnedByProduct = saleMovements
+            .groupBy { it.productId }
+            .mapValues { (_, movements) -> movements.sumOf { -it.delta } }
+        val items = getItemsForSale(saleId)
+        for ((productId, returnedQty) in returnedByProduct) {
+            if (returnedQty <= 0.0) continue
+            val snapshotName = items.firstOrNull { it.productId == productId }?.productNameSnapshot
+                ?: saleMovements.firstOrNull { it.productId == productId }?.productNameSnapshot
+                ?: "Produk"
+            val prod = getProductById(productId)
+            if (prod != null) {
+                val after = CheckoutValidator.roundQty(prod.stock + returnedQty)
                 updateProduct(prod.copy(stock = after, updatedAt = now))
                 insertStockMovement(
                     StockMovementEntity(
                         productId = prod.id,
                         productNameSnapshot = prod.name,
                         type = StockMovementTypes.VOID_RETURN,
-                        delta = item.qty,
+                        delta = returnedQty,
                         beforeStock = prod.stock,
                         afterStock = after,
-                        reason = "VOID ${sale.invoiceNumber} ($approver): ${reason.trim()}",
+                        reason = "VOID ${sale.invoiceNumber} ($approver): $cleanReason",
+                        referenceId = sale.invoiceNumber,
+                        createdAt = now
+                    )
+                )
+            } else {
+                // Produk sudah terhapus: stok tidak bisa dikembalikan ke produk,
+                // tetapi pengembalian tetap dicatat sebagai mutasi audit.
+                insertStockMovement(
+                    StockMovementEntity(
+                        productId = productId,
+                        productNameSnapshot = snapshotName,
+                        type = StockMovementTypes.VOID_RETURN,
+                        delta = returnedQty,
+                        beforeStock = 0.0,
+                        afterStock = 0.0,
+                        reason = "VOID ${sale.invoiceNumber} ($approver): $cleanReason (produk sudah terhapus)",
                         referenceId = sale.invoiceNumber,
                         createdAt = now
                     )
@@ -433,18 +492,20 @@ interface TenPosDao {
             }
         }
 
-        val channel = if (sale.paymentMethod == PaymentMethods.TUNAI) CashChannels.TUNAI else CashChannels.NON_TUNAI
-        insertCashEntry(
-            CashEntryEntity(
-                type = CashEntryTypes.VOID_PEMBALIK,
-                direction = "OUT",
-                channel = channel,
-                amount = sale.totalAmount,
-                description = "VOID ${sale.invoiceNumber} ($approver): ${reason.trim()}",
-                referenceId = sale.invoiceNumber,
-                createdAt = now
+        if (sale.totalAmount > 0L) {
+            val channel = if (sale.paymentMethod == PaymentMethods.TUNAI) CashChannels.TUNAI else CashChannels.NON_TUNAI
+            insertCashEntry(
+                CashEntryEntity(
+                    type = CashEntryTypes.VOID_PEMBALIK,
+                    direction = "OUT",
+                    channel = channel,
+                    amount = sale.totalAmount,
+                    description = "VOID ${sale.invoiceNumber} ($approver): $cleanReason",
+                    referenceId = sale.invoiceNumber,
+                    createdAt = now
+                )
             )
-        )
+        }
     }
 
     @Transaction
@@ -558,9 +619,12 @@ interface TenPosDao {
         reason: String,
         now: Long = System.currentTimeMillis()
     ) {
+        require(newStock.isFinite() && newStock >= 0.0) { "Stok baru tidak valid." }
+        require(reason.trim().isNotEmpty()) { "Alasan koreksi stok wajib diisi." }
         val prod = getProductById(productId) ?: throw IllegalStateException("Produk tidak ditemukan.")
-        val roundedNew = Math.round(newStock * 1000.0) / 1000.0
-        val delta = Math.round((roundedNew - prod.stock) * 1000.0) / 1000.0
+        val roundedNew = CheckoutValidator.roundQty(newStock)
+        val delta = CheckoutValidator.roundQty(roundedNew - prod.stock)
+        if (delta == 0.0) return
         updateProduct(prod.copy(stock = roundedNew, updatedAt = now))
         insertStockMovement(
             StockMovementEntity(
@@ -574,6 +638,137 @@ interface TenPosDao {
                 createdAt = now
             )
         )
+    }
+
+    @Transaction
+    suspend fun saveProductAtomic(
+        product: ProductEntity,
+        isNew: Boolean,
+        initialReason: String = "Stok awal produk",
+        now: Long = System.currentTimeMillis()
+    ): Long {
+        require(product.name.trim().isNotEmpty()) { "Nama produk wajib diisi." }
+        require(product.sellPrice > 0L) { "Harga jual harus lebih dari Rp0." }
+        require(product.stock.isFinite() && product.stock >= 0.0) { "Stok produk tidak valid." }
+        return if (isNew) {
+            val id = insertProduct(product.copy(id = 0L, createdAt = now, updatedAt = now))
+            if (product.trackStock && product.stock != 0.0) {
+                insertStockMovement(
+                    StockMovementEntity(
+                        productId = id,
+                        productNameSnapshot = product.name,
+                        type = StockMovementTypes.INITIAL,
+                        delta = product.stock,
+                        beforeStock = 0.0,
+                        afterStock = product.stock,
+                        reason = initialReason,
+                        createdAt = now
+                    )
+                )
+            }
+            id
+        } else {
+            val fresh = getProductById(product.id)
+                ?: throw IllegalStateException("Produk tidak ditemukan.")
+            // Stok tidak bisa diubah lewat form produk; perubahan stok wajib
+            // lewat koreksi stok beralasan agar tercatat sebagai mutasi.
+            updateProduct(
+                product.copy(
+                    stock = fresh.stock,
+                    createdAt = fresh.createdAt,
+                    updatedAt = now
+                )
+            )
+            if (fresh.trackStock != product.trackStock) {
+                insertStockMovement(
+                    StockMovementEntity(
+                        productId = fresh.id,
+                        productNameSnapshot = fresh.name,
+                        type = StockMovementTypes.ADJUSTMENT,
+                        delta = 0.0,
+                        beforeStock = fresh.stock,
+                        afterStock = fresh.stock,
+                        reason = if (product.trackStock) "Lacak stok diaktifkan" else "Lacak stok dinonaktifkan",
+                        createdAt = now
+                    )
+                )
+            }
+            fresh.id
+        }
+    }
+
+    @Transaction
+    suspend fun insertSampleDataAtomic(now: Long = System.currentTimeMillis()): Int {
+        val existingMovements = getAllStockMovements()
+        val existingProducts = getAllProducts()
+        require(existingProducts.none { SampleSeed.isSampleProduct(it, existingMovements) }) {
+            "Data contoh sudah ada."
+        }
+        val categoriesByName = getAllCategories().associateBy { it.name }.toMutableMap()
+        var inserted = 0
+        for (sample in SampleSeed.products) {
+            val categoryId = categoriesByName[sample.categoryName]?.id ?: run {
+                val newId = insertCategory(CategoryEntity(name = sample.categoryName, createdAt = now))
+                categoriesByName[sample.categoryName] =
+                    CategoryEntity(id = newId, name = sample.categoryName, createdAt = now)
+                newId
+            }
+            val productId = insertProduct(
+                ProductEntity(
+                    name = sample.name,
+                    sku = sample.sku,
+                    categoryId = categoryId,
+                    sellPrice = sample.sellPrice,
+                    costPrice = sample.costPrice,
+                    unit = ProductUnits.PCS,
+                    trackStock = true,
+                    stock = sample.stock,
+                    minStock = sample.minStock,
+                    imageKey = sample.imageKey,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+            insertStockMovement(
+                StockMovementEntity(
+                    productId = productId,
+                    productNameSnapshot = sample.name,
+                    type = StockMovementTypes.INITIAL,
+                    delta = sample.stock,
+                    beforeStock = 0.0,
+                    afterStock = sample.stock,
+                    reason = "Stok awal produk contoh",
+                    referenceId = SampleSeed.SAMPLE_REFERENCE,
+                    createdAt = now
+                )
+            )
+            inserted += 1
+        }
+        return inserted
+    }
+
+    @Transaction
+    suspend fun deleteSampleDataAtomic(): Int {
+        val movements = getAllStockMovements()
+        val sampleProducts = getAllProducts().filter { SampleSeed.isSampleProduct(it, movements) }
+        var removed = 0
+        for (product in sampleProducts) {
+            if (countSalesForProduct(product.id) == 0) {
+                deleteStockMovementsForProduct(product.id)
+                deleteProduct(product)
+            } else {
+                // Sudah pernah terjual: nonaktifkan agar riwayat tetap utuh.
+                updateProductActive(product.id, false, System.currentTimeMillis())
+            }
+            removed += 1
+        }
+        // Hapus kategori contoh yang sudah kosong.
+        for (category in getAllCategories()) {
+            if (category.name.startsWith("[Contoh]") && countProductsInCategory(category.id) == 0) {
+                deleteCategory(category)
+            }
+        }
+        return removed
     }
 
     @Transaction

@@ -1,5 +1,7 @@
 package com.ihamzah.tenposlite.ui.screens
 
+import android.content.Context
+
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -101,7 +103,8 @@ fun ManajemenScreen(
     onCreateBackup: (Uri, String, String) -> Unit,
     onDecryptBackup: (Uri, String, String) -> Unit,
     onCancelRestorePreview: () -> Unit,
-    onConfirmRestore: () -> Unit,
+    onConfirmRestore: (Context, String) -> Unit,
+    onDecryptSafetySnapshot: (Context, String) -> Unit = { _, _ -> },
     onVerifyPinForAction: (String) -> Boolean,
     onSavePromo: (PromoEntity) -> Unit,
     onTogglePromoActive: (PromoEntity) -> Unit,
@@ -109,6 +112,9 @@ fun ManajemenScreen(
     onSaveCustomer: (CustomerEntity) -> Unit,
     onDeleteCustomer: (CustomerEntity) -> Unit,
     onImportCustomersFile: (Uri, String?) -> Unit,
+    hasSampleData: Boolean = false,
+    onLoadSampleData: () -> Unit = {},
+    onDeleteSampleData: () -> Unit = {},
     onSaveCoaAccount: (CoaAccountEntity) -> Unit,
     onToggleCoaActive: (CoaAccountEntity) -> Unit,
     onModalVisibilityChanged: (Boolean) -> Unit = {},
@@ -122,6 +128,7 @@ fun ManajemenScreen(
     var showPrinterSheet by remember { mutableStateOf(false) }
     var showBackupSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showDeleteSampleConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(
         showProductsSheet, showStockSheet, showCustomersSheet, showPromosSheet,
@@ -269,6 +276,20 @@ fun ManajemenScreen(
                     )
                     HorizontalDivider(color = BorderHairline)
                     ManajemenMenuRow(
+                        icon = Icons.Rounded.Inventory2,
+                        title = "Data Contoh",
+                        subtitle = if (hasSampleData) {
+                            "Produk berlabel [Contoh] terpasang • ketuk untuk menghapus sekaligus"
+                        } else {
+                            "Muat produk contoh berlabel [Contoh] untuk belajar"
+                        },
+                        testTag = "menu_sample_data",
+                        onClick = {
+                            if (hasSampleData) showDeleteSampleConfirm = true else onLoadSampleData()
+                        }
+                    )
+                    HorizontalDivider(color = BorderHairline)
+                    ManajemenMenuRow(
                         icon = Icons.Rounded.Lock,
                         title = "Ganti Akun / Kunci",
                         subtitle = "Kembali ke layar pilih akun Kasir / Owner",
@@ -281,7 +302,7 @@ fun ManajemenScreen(
             item {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "TenPOS Lite • Dibuat oleh ihamzah & ai agen • Versi 1.0",
+                    "TenPOS Lite • Dibuat oleh ihamzah & ai agen • Versi ${com.ihamzah.tenposlite.BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     modifier = Modifier.padding(start = 4.dp)
@@ -367,6 +388,7 @@ fun ManajemenScreen(
             onDecryptBackup = onDecryptBackup,
             onCancelPreview = onCancelRestorePreview,
             onConfirmRestore = onConfirmRestore,
+            onDecryptSafetySnapshot = onDecryptSafetySnapshot,
             onVerifyPin = onVerifyPinForAction
         )
     }
@@ -382,6 +404,33 @@ fun ManajemenScreen(
             onUpdateOwnerPin = onUpdateOwnerPin,
             onUpdateCashierPin = onUpdateCashierPin,
             onSetRequireLoginOnLaunch = onSetRequireLoginOnLaunch
+        )
+    }
+
+    if (showDeleteSampleConfirm) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showDeleteSampleConfirm = false },
+            title = { Text("Hapus data contoh?") },
+            text = {
+                Text(
+                    "Semua produk berlabel [Contoh] akan dihapus sekaligus. " +
+                        "Produk contoh yang sudah pernah terjual akan dinonaktifkan agar riwayat tetap utuh. " +
+                        "Data usaha Anda sendiri tidak berubah."
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        showDeleteSampleConfirm = false
+                        onDeleteSampleData()
+                    }
+                ) { Text("Hapus Data Contoh") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = { showDeleteSampleConfirm = false }
+                ) { Text("Batal") }
+            }
         )
     }
 }

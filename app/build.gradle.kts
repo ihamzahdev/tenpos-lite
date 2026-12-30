@@ -12,8 +12,8 @@ android {
     applicationId = "com.ihamzah.tenposlite"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -27,6 +27,11 @@ android {
   val canSignRelease = !releaseKeystore.isNullOrBlank() &&
       !releaseStorePassword.isNullOrBlank() && !releaseKeyAlias.isNullOrBlank() &&
       !releaseKeyPassword.isNullOrBlank()
+  // Workflow rilis mengirim -PrequireReleaseSigning=true agar build release
+  // tidak pernah diam-diam menghasilkan APK unsigned.
+  if (project.findProperty("requireReleaseSigning") == "true" && !canSignRelease) {
+    throw GradleException("Signing release wajib tetapi secret KEYSTORE_PATH/STORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD belum lengkap.")
+  }
 
   if (canSignRelease) {
     signingConfigs {
