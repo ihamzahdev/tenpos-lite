@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CustomerEntity::class,
         CoaAccountEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class TenPosDatabase : RoomDatabase() {
@@ -170,6 +170,19 @@ abstract class TenPosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Mode akun: instalasi lama yang sudah punya PIN Kasir tetap
+                // TIM; yang belum punya PIN Kasir menjadi SOLO dan tidak
+                // dipaksa onboarding ulang (onboardingCompleted tidak disentuh).
+                db.execSQL("ALTER TABLE `store_settings` ADD COLUMN `accountMode` TEXT NOT NULL DEFAULT 'TIM'")
+                db.execSQL(
+                    "UPDATE `store_settings` SET `accountMode` = 'SOLO' " +
+                        "WHERE `cashierPinHash` IS NULL OR `cashierPinHash` = ''"
+                )
+            }
+        }
+
         fun getInstance(context: Context): TenPosDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -184,7 +197,8 @@ abstract class TenPosDatabase : RoomDatabase() {
                         MIGRATION_4_5,
                         MIGRATION_5_6,
                         MIGRATION_6_7,
-                        MIGRATION_7_8
+                        MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()
@@ -203,6 +217,7 @@ abstract class TenPosDatabase : RoomDatabase() {
                     StoreSettingsEntity(
                         onboardingCompleted = false,
                         pinChangeRequired = false,
+                        accountMode = AccountModes.SOLO,
                         requirePinLoginOnLaunch = true
                     )
                 )

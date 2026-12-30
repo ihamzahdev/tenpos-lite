@@ -112,6 +112,7 @@ fun KasirScreen(
     onSwitchAccount: () -> Unit,
     onSaveQuickProduct: (ProductEntity) -> Unit,
     onModalVisibilityChanged: (Boolean) -> Unit = {},
+    dayTickerMillis: Long = System.currentTimeMillis(),
     onNotify: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -124,7 +125,9 @@ fun KasirScreen(
         onModalVisibilityChanged(showCheckoutSheet || showHistorySheet || showQuickAddProduct)
     }
 
-    val (todayStart, todayEnd) = remember(data.sales.size) { Formatters.dayBounds() }
+    // Batas hari mengikuti penanda hari ViewModel (bergeser setelah tengah
+    // malam), bukan hanya saat jumlah penjualan berubah.
+    val (todayStart, todayEnd) = remember(dayTickerMillis) { Formatters.dayBounds(dayTickerMillis) }
     val todayPaidSales by remember(data.sales, todayStart, todayEnd) {
         derivedStateOf {
             data.sales.filter { it.status == SaleStatuses.PAID && it.createdAt in todayStart until todayEnd }
@@ -214,13 +217,13 @@ fun KasirScreen(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = 16.dp,
-                    end = 16.dp,
+                    start = 12.dp,
+                    end = 12.dp,
                     top = 4.dp,
                     bottom = if (cart.isNotEmpty()) 148.dp else 28.dp
                 ),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Top Summary Cards
                 item(span = { GridItemSpan(2) }) {
@@ -229,7 +232,7 @@ fun KasirScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         KpiCard(
-                            label = "Penjualan Hari Ini",
+                            label = "Penjualan Hari Ini • ${Formatters.formatDateShort(dayTickerMillis)}",
                             value = Formatters.formatRupiah(todayRevenue),
                             icon = Icons.Rounded.Payments,
                             badgeText = "Tunai & Non-Tunai",
@@ -305,8 +308,8 @@ fun KasirScreen(
                 // Category Chips
                 item(span = { GridItemSpan(2) }) {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(vertical = 0.dp)
                     ) {
                         item {
                             FilterChip(
@@ -551,14 +554,14 @@ private fun ProductGridCard(
             .fillMaxWidth()
             .testTag("product_card_${product.id}")
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(8.dp)) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 ProductImageThumb(
                     imageKey = product.imageKey,
                     productName = product.name,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(4f / 3f)
+                        .aspectRatio(16f / 10f)
                 )
                 if (qtyInCart > 0) {
                     Box(
@@ -581,7 +584,7 @@ private fun ProductGridCard(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             Text(
                 text = product.name,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
@@ -606,7 +609,7 @@ private fun ProductGridCard(
                     color = TextSecondary
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(6.dp))
             if (product.trackStock) {
                 val (bg, fg, label) = when {
                     isOutOfStock -> Triple(StatusErrorBg, StatusError, "Habis")

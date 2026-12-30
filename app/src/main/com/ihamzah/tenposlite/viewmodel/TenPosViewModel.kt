@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.ihamzah.tenposlite.data.AccountModes
 import com.ihamzah.tenposlite.data.AppliedDiscount
 import com.ihamzah.tenposlite.data.BackupHistoryEntity
 import com.ihamzah.tenposlite.data.CartItem
@@ -29,6 +30,7 @@ import com.ihamzah.tenposlite.data.StockMovementEntity
 import com.ihamzah.tenposlite.data.StoreSettingsEntity
 import com.ihamzah.tenposlite.data.TenPosRepository
 import com.ihamzah.tenposlite.data.UserRoles
+import com.ihamzah.tenposlite.util.BackupNeedsPassphraseException
 import com.ihamzah.tenposlite.util.BluetoothConnectionState
 import com.ihamzah.tenposlite.util.BluetoothPrinterManager
 import com.ihamzah.tenposlite.util.ContactImportUtil
@@ -48,6 +50,7 @@ import com.ihamzah.tenposlite.util.StartupDiagnostics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -160,6 +163,14 @@ data class ProfitLossReport(
     val paidSaleCount: Int = 0
 )
 
+/** Semua penjualan lunas dalam rentang [startMillis, endMillis] inklusif. */
+fun paidSalesInRange(
+    sales: List<SaleEntity>,
+    startMillis: Long,
+    endMillis: Long
+): List<SaleEntity> =
+    sales.filter { it.createdAt in startMillis..endMillis && it.status == SaleStatuses.PAID }
+
 fun computeProfitLossReport(
     periodLabel: String,
     mode: ProfitLossMode,
@@ -171,7 +182,7 @@ fun computeProfitLossReport(
     startMillis: Long,
     endMillis: Long
 ): ProfitLossReport {
-    val paidSales = sales.filter { it.createdAt in startMillis..endMillis && it.status == SaleStatuses.PAID }
+    val paidSales = paidSalesInRange(sales, startMillis, endMillis)
     val paidIds = paidSales.map { it.id }.toSet()
     val periodSaleItems = saleItems.filter { it.saleId in paidIds }
     val periodExpenses = expenses.filter { it.createdAt in startMillis..endMillis }
@@ -432,12 +443,38 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     // --- Bluetooth Thermal Printer State ---
     val printerState: StateFlow<BluetoothConnectionState> = BluetoothPrinterManager.connectionState
 
+    // Settings terkini dari database untuk gerbang auth. JANGAN membaca
+    // settings dari coreData di layar onboarding/login: coreData baru
+    // di-subscribe di shell utama, jadi sebelum masuk nilainya entity
+    // default kosong dan menulisnya kembali akan menghapus PIN/onboarding.
+    private val _currentSettings = MutableStateFlow<StoreSettingsEntity?>(null)
+    val currentSettings: StateFlow<StoreSettingsEntity?> = _currentSettings.asStateFlow()
+
+    private fun settingsNow(): StoreSettingsEntity? =
+        _currentSettings.value ?: storeSettingsState.value
+
+    // Penanda hari berjalan agar "Hari Ini" bergeser tepat setelah tengah
+    // malam walau aplikasi dibiarkan terbuka, bukan menunggu transaksi baru.
+    private val _dayTicker = MutableStateFlow(System.currentTimeMillis())
+    val dayTicker: StateFlow<Long> = _dayTicker.asStateFlow()
+
+    private val _restoreNeedsPassphrase = MutableStateFlow(false)
+    val restoreNeedsPassphrase: StateFlow<Boolean> = _restoreNeedsPassphrase.asStateFlow()
+
     private val _startupError = MutableStateFlow<String?>(null)
     val startupError: StateFlow<String?> = _startupError.asStateFlow()
     private var startupJob: Job? = null
 
     init {
         startStartup()
+        viewModelScope.launch {
+            while (true) {
+                val now = System.currentTimeMillis()
+                _dayTicker.value = now
+                val nextMidnight = Formatters.dayBounds(now).second
+                delay((nextMidnight - now).coerceAtLeast(1_000L) + 1_000L)
+            }
+        }
     }
 
     fun retryStartup() {
@@ -461,11 +498,16 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                         _startupError.value = StartupDiagnostics.recordStartupError(throwable)
                     }
                     .collect { settings ->
+                        if (settings != null) {
+                            _currentSettings.value = settings
+                        }
                         if (!initialized && settings != null) {
                             initialized = true
                             StartupDiagnostics.checkpoint("settings_loaded")
-                            val needsOnboarding = !settings.onboardingCompleted ||
-                                (settings.ownerPinHash.isNullOrBlank() && settings.pinHash.isNullOrBlank())
+                            // Onboarding hanya untuk instalasi baru. Settings
+                            // tanpa PIN (mis. setelah restore backup polos)
+                            // masuk gerbang buat PIN, bukan setup ulang.
+                            val needsOnboarding = !settings.onboardingCompleted
                             if (needsOnboarding) {
                                 _currentUserRole.value = null
                                 _isPinUnlocked.value = false
@@ -497,17 +539,18 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     private fun resolvePeriodBounds(
         filter: PeriodFilter,
-        custom: Pair<Long, Long>
+        custom: Pair<Long, Long>,
+        nowMillis: Long = System.currentTimeMillis()
     ): Triple<Long, Long, String> = when (filter) {
         PeriodFilter.TODAY -> {
-            val (s, e) = Formatters.dayBounds()
-            Triple(s, e - 1, "Hari Ini")
+            val (s, e) = Formatters.dayBounds(nowMillis)
+            Triple(s, e - 1, "Hari Ini • ${Formatters.formatDateShort(nowMillis)}")
         }
         PeriodFilter.LAST_7 -> {
-            Triple(Formatters.startOfDaysAgo(6), Formatters.endOfDay(System.currentTimeMillis()), "7 Hari Terakhir")
+            Triple(Formatters.startOfDaysAgo(6, nowMillis), Formatters.endOfDay(nowMillis), "7 Hari Terakhir")
         }
         PeriodFilter.LAST_30 -> {
-            Triple(Formatters.startOfDaysAgo(29), Formatters.endOfDay(System.currentTimeMillis()), "30 Hari Terakhir")
+            Triple(Formatters.startOfDaysAgo(29, nowMillis), Formatters.endOfDay(nowMillis), "30 Hari Terakhir")
         }
         PeriodFilter.CUSTOM -> {
             val s = Formatters.dayBounds(custom.first).first
@@ -518,12 +561,12 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     // --- Computed Totals & Metrics ---
     val dashboardMetrics: StateFlow<DashboardMetrics> = combine(
-        coreData, _periodFilter, _customRange
-    ) { data, filter, custom ->
-        val (start, end, label) = resolvePeriodBounds(filter, custom)
+        coreData, _periodFilter, _customRange, _dayTicker
+    ) { data, filter, custom, nowMillis ->
+        val (start, end, label) = resolvePeriodBounds(filter, custom, nowMillis)
 
         val periodSales = data.sales.filter { it.createdAt in start..end }
-        val paidSales = periodSales.filter { it.status == SaleStatuses.PAID }
+        val paidSales = paidSalesInRange(data.sales, start, end)
         val paidIds = paidSales.map { it.id }.toSet()
         val periodItems = data.saleItems.filter { it.saleId in paidIds }
         val periodExpenses = data.expenses.filter { it.createdAt in start..end }
@@ -621,9 +664,9 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardMetrics())
 
     val profitLossReport: StateFlow<ProfitLossReport> = combine(
-        coreData, _periodFilter, _customRange, _profitLossMode
-    ) { data, filter, custom, mode ->
-        val (start, end, label) = resolvePeriodBounds(filter, custom)
+        coreData, _periodFilter, _customRange, _profitLossMode, _dayTicker
+    ) { data, filter, custom, mode, nowMillis ->
+        val (start, end, label) = resolvePeriodBounds(filter, custom, nowMillis)
         computeProfitLossReport(
             periodLabel = label,
             mode = mode,
@@ -1048,7 +1091,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     // --- Store Settings & PIN ---
     fun updateSettings(settings: StoreSettingsEntity) {
         viewModelScope.launch {
-            val current = coreData.value.settings
+            val current = repo.getStoreSettings() ?: settingsNow() ?: settings
             repo.updateStoreSettings(
                 settings.copy(
                     pinHash = current.pinHash,
@@ -1062,7 +1105,8 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                     ownerPinFailedAttempts = current.ownerPinFailedAttempts,
                     ownerPinLockedUntilMs = current.ownerPinLockedUntilMs,
                     cashierPinFailedAttempts = current.cashierPinFailedAttempts,
-                    cashierPinLockedUntilMs = current.cashierPinLockedUntilMs
+                    cashierPinLockedUntilMs = current.cashierPinLockedUntilMs,
+                    accountMode = current.accountMode
                 )
             )
             emitToast("Pengaturan toko disimpan.")
@@ -1073,7 +1117,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         viewModelScope.launch {
             val savedPath = ImageUtil.compressAndSaveImage(context, uri, "qris", maxDimension = 900, quality = 85)
             if (savedPath != null) {
-                repo.updateStoreSettings(coreData.value.settings.copy(qrisImagePath = savedPath))
+                repo.getStoreSettings()?.let { repo.updateStoreSettings(it.copy(qrisImagePath = savedPath)) }
                 emitToast("Gambar QRIS statis diperbarui.")
             } else {
                 emitToast("Gagal menyimpan gambar QRIS.")
@@ -1085,12 +1129,11 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         viewModelScope.launch {
             val savedPath = ImageUtil.compressAndSaveImage(context, uri, "store_logo", maxDimension = 512, quality = 85)
             if (savedPath != null) {
-                repo.updateStoreSettings(
-                    coreData.value.settings.copy(
-                        storeLogoPath = savedPath,
-                        showLogoOnReceipt = true
+                repo.getStoreSettings()?.let {
+                    repo.updateStoreSettings(
+                        it.copy(storeLogoPath = savedPath, showLogoOnReceipt = true)
                     )
-                )
+                }
                 emitToast("Logo usaha berhasil disimpan.")
             } else {
                 emitToast("Gagal menyimpan logo usaha.")
@@ -1100,8 +1143,10 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     fun removeStoreLogo() {
         viewModelScope.launch {
-            val oldPath = coreData.value.settings.storeLogoPath
-            repo.updateStoreSettings(coreData.value.settings.copy(storeLogoPath = null))
+            val oldPath = settingsNow()?.storeLogoPath
+            repo.getStoreSettings()?.let {
+                repo.updateStoreSettings(it.copy(storeLogoPath = null))
+            }
             if (!oldPath.isNullOrBlank()) {
                 withContext(Dispatchers.IO) {
                     try {
@@ -1119,13 +1164,15 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         viewModelScope.launch {
             val result = BluetoothPrinterManager.connect(context, device)
             result.onSuccess {
-                repo.updateStoreSettings(
-                    coreData.value.settings.copy(
-                        printMethod = PrintMethods.BLUETOOTH,
-                        lastPrinterName = device.name,
-                        lastPrinterAddress = device.address
+                repo.getStoreSettings()?.let {
+                    repo.updateStoreSettings(
+                        it.copy(
+                            printMethod = PrintMethods.BLUETOOTH,
+                            lastPrinterName = device.name,
+                            lastPrinterAddress = device.address
+                        )
                     )
-                )
+                }
                 emitToast("Terhubung ke printer ${device.name}.")
             }.onFailure { err ->
                 emitToast(err.message ?: "Gagal menghubungkan ke printer ${device.name}.")
@@ -1144,7 +1191,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         isCopy: Boolean,
         settingsOverride: StoreSettingsEntity? = null
     ) {
-        val settings = settingsOverride ?: coreData.value.settings
+        val settings = settingsOverride ?: settingsNow() ?: coreData.value.settings
         when (settings.printMethod) {
             PrintMethods.BLUETOOTH -> {
                 viewModelScope.launch {
@@ -1179,7 +1226,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     fun printTestReceiptSmart(context: Context, settingsOverride: StoreSettingsEntity? = null) {
-        val settings = settingsOverride ?: coreData.value.settings
+        val settings = settingsOverride ?: settingsNow() ?: coreData.value.settings
         when (settings.printMethod) {
             PrintMethods.BLUETOOTH -> {
                 viewModelScope.launch {
@@ -1215,7 +1262,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     fun updateCashDiff(diff: Long) {
         viewModelScope.launch {
-            repo.updateStoreSettings(coreData.value.settings.copy(cashReconciledDiff = diff))
+            repo.getStoreSettings()?.let { repo.updateStoreSettings(it.copy(cashReconciledDiff = diff)) }
             emitToast("Selisih kas diperbarui.")
         }
     }
@@ -1341,29 +1388,29 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     private fun limiterFor(scope: String): PinAttemptLimiter =
         pinLimiters.getOrPut(scope) {
             PinAttemptLimiter().also { limiter ->
-                val settings = coreData.value.settings
-                if (scope == "kasir") {
-                    limiter.restore(settings.cashierPinFailedAttempts, settings.cashierPinLockedUntilMs)
-                } else {
-                    limiter.restore(settings.ownerPinFailedAttempts, settings.ownerPinLockedUntilMs)
+                val settings = settingsNow()
+                if (settings != null) {
+                    if (scope == "kasir") {
+                        limiter.restore(settings.cashierPinFailedAttempts, settings.cashierPinLockedUntilMs)
+                    } else {
+                        limiter.restore(settings.ownerPinFailedAttempts, settings.ownerPinLockedUntilMs)
+                    }
                 }
             }
         }
 
     private fun persistLimiter(scope: String, limiter: PinAttemptLimiter) {
-        val settings = coreData.value.settings
-        val updated = if (scope == "kasir") {
-            settings.copy(
-                cashierPinFailedAttempts = limiter.failedAttempts(),
-                cashierPinLockedUntilMs = limiter.lockedUntilMillis()
-            )
-        } else {
-            settings.copy(
-                ownerPinFailedAttempts = limiter.failedAttempts(),
-                ownerPinLockedUntilMs = limiter.lockedUntilMillis()
-            )
+        // Update terarah per kolom lockout. Menulis ulang seluruh baris dari
+        // snapshot bisa menghapus PIN/onboarding bila snapshot-nya basi.
+        val attempts = limiter.failedAttempts()
+        val lockedUntil = limiter.lockedUntilMillis()
+        viewModelScope.launch {
+            if (scope == "kasir") {
+                repo.updateCashierPinLockout(attempts, lockedUntil)
+            } else {
+                repo.updateOwnerPinLockout(attempts, lockedUntil)
+            }
         }
-        viewModelScope.launch { repo.updateStoreSettings(updated) }
     }
 
     private fun verifyWithLimiter(scope: String, pin: String, hash: String?, salt: String?): Boolean {
@@ -1397,27 +1444,29 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     /** Hash format lama di-upgrade ke PBKDF2 setelah PIN terbukti benar. */
     private fun upgradePinHashIfNeeded(pin: String, hash: String?, salt: String?) {
         if (!CryptoUtil.pinHashNeedsUpgrade(hash) || salt.isNullOrBlank()) return
-        val settings = coreData.value.settings
-        val newSalt = CryptoUtil.generateSaltHex()
-        val newHash = CryptoUtil.hashPin(pin, newSalt)
-        val updated = when {
-            hash == settings.ownerPinHash || hash == settings.pinHash -> settings.copy(
-                ownerPinHash = newHash,
-                ownerPinSalt = newSalt,
-                pinHash = newHash,
-                pinSalt = newSalt
-            )
-            hash == settings.cashierPinHash -> settings.copy(
-                cashierPinHash = newHash,
-                cashierPinSalt = newSalt
-            )
-            else -> return
+        viewModelScope.launch {
+            val settings = repo.getStoreSettings() ?: return@launch
+            val newSalt = CryptoUtil.generateSaltHex()
+            val newHash = CryptoUtil.hashPin(pin, newSalt)
+            val updated = when {
+                hash == settings.ownerPinHash || hash == settings.pinHash -> settings.copy(
+                    ownerPinHash = newHash,
+                    ownerPinSalt = newSalt,
+                    pinHash = newHash,
+                    pinSalt = newSalt
+                )
+                hash == settings.cashierPinHash -> settings.copy(
+                    cashierPinHash = newHash,
+                    cashierPinSalt = newSalt
+                )
+                else -> return@launch
+            }
+            repo.updateStoreSettings(updated)
         }
-        viewModelScope.launch { repo.updateStoreSettings(updated) }
     }
 
     private fun ownerHashSalt(): Pair<String?, String?> {
-        val s = coreData.value.settings
+        val s = settingsNow() ?: StoreSettingsEntity()
         return (s.ownerPinHash?.takeIf { it.isNotBlank() } ?: s.pinHash) to
             (s.ownerPinSalt?.takeIf { it.isNotBlank() } ?: s.pinSalt)
     }
@@ -1428,7 +1477,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     fun verifyCashierPin(pin: String): Boolean {
-        val s = coreData.value.settings
+        val s = settingsNow() ?: StoreSettingsEntity()
         return verifyWithLimiter("kasir", pin, s.cashierPinHash, s.cashierPinSalt)
     }
 
@@ -1475,16 +1524,17 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             emitToast(it)
             return false
         }
-        val s = coreData.value.settings
-        if (CryptoUtil.verifyPinStrict(newPin, s.cashierPinHash, s.cashierPinSalt)) {
+        val s = settingsNow()
+        if (s != null && CryptoUtil.verifyPinStrict(newPin, s.cashierPinHash, s.cashierPinSalt)) {
             emitToast("PIN Owner tidak boleh sama dengan PIN Kasir.")
             return false
         }
         viewModelScope.launch {
+            val current = repo.getStoreSettings() ?: return@launch
             val salt = CryptoUtil.generateSaltHex()
             val hash = CryptoUtil.hashPin(newPin, salt)
             repo.updateStoreSettings(
-                coreData.value.settings.copy(
+                current.copy(
                     ownerPinHash = hash,
                     ownerPinSalt = salt,
                     pinHash = hash,
@@ -1497,6 +1547,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         return true
     }
 
+    /** Buat/ganti PIN Kasir; sekaligus beralih ke mode tim. */
     fun updateCashierPin(newPin: String): Boolean {
         PinPolicy.validateNewPin(newPin, "PIN Kasir")?.let {
             emitToast(it)
@@ -1508,22 +1559,43 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             return false
         }
         viewModelScope.launch {
+            val current = repo.getStoreSettings() ?: return@launch
             val salt = CryptoUtil.generateSaltHex()
             val hash = CryptoUtil.hashPin(newPin, salt)
             repo.updateStoreSettings(
-                coreData.value.settings.copy(
+                current.copy(
                     cashierPinHash = hash,
-                    cashierPinSalt = salt
+                    cashierPinSalt = salt,
+                    accountMode = AccountModes.TIM
                 )
             )
-            emitToast("PIN Kasir berhasil diperbarui.")
+            emitToast("PIN Kasir berhasil diperbarui. Mode tim aktif.")
         }
         return true
     }
 
+    /** Nonaktifkan PIN Kasir dan kembali ke mode solo (1 orang). */
+    fun removeCashierPin() {
+        viewModelScope.launch {
+            val current = repo.getStoreSettings() ?: return@launch
+            repo.updateStoreSettings(
+                current.copy(
+                    cashierPinHash = null,
+                    cashierPinSalt = null,
+                    cashierPinFailedAttempts = 0,
+                    cashierPinLockedUntilMs = 0L,
+                    accountMode = AccountModes.SOLO
+                )
+            )
+            emitToast("PIN Kasir dinonaktifkan. Mode solo aktif.")
+        }
+    }
+
     fun setRequirePinLoginOnLaunch(enabled: Boolean) {
         viewModelScope.launch {
-            repo.updateStoreSettings(coreData.value.settings.copy(requirePinLoginOnLaunch = enabled))
+            repo.getStoreSettings()?.let {
+                repo.updateStoreSettings(it.copy(requirePinLoginOnLaunch = enabled))
+            }
             emitToast(
                 if (enabled) "Login PIN saat buka aplikasi diaktifkan."
                 else "Login PIN saat buka aplikasi dinonaktifkan."
@@ -1531,9 +1603,12 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         }
     }
 
-    fun isPinEnabled(): Boolean = coreData.value.settings.requirePinLoginOnLaunch ||
-        !coreData.value.settings.ownerPinHash.isNullOrBlank() ||
-        !coreData.value.settings.pinHash.isNullOrBlank()
+    fun isPinEnabled(): Boolean {
+        val s = settingsNow() ?: coreData.value.settings
+        return s.requirePinLoginOnLaunch ||
+            !s.ownerPinHash.isNullOrBlank() ||
+            !s.pinHash.isNullOrBlank()
+    }
 
     fun setPin(newPin: String) {
         updateOwnerPin(newPin)
@@ -1541,7 +1616,9 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     fun removePin() {
         viewModelScope.launch {
-            repo.updateStoreSettings(coreData.value.settings.copy(requirePinLoginOnLaunch = false))
+            repo.getStoreSettings()?.let {
+                repo.updateStoreSettings(it.copy(requirePinLoginOnLaunch = false))
+            }
             _isPinUnlocked.value = true
             emitToast("Login PIN otomatis dinonaktifkan.")
         }
@@ -1556,30 +1633,41 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     // --- Onboarding & ganti PIN wajib ---
+    /**
+     * [cashierPin] null/kosong = mode solo (dijalankan 1 orang, kasir tidak
+     * wajib dibuat). Terisi = mode tim Owner + Kasir.
+     */
     fun completeOnboarding(
         storeName: String,
         storeAddress: String,
         storePhone: String,
         ownerPin: String,
-        cashierPin: String,
+        cashierPin: String?,
         useSampleData: Boolean
     ): Boolean {
         if (storeName.trim().isEmpty()) {
             emitToast("Nama usaha wajib diisi.")
             return false
         }
-        PinPolicy.validatePinPair(ownerPin, cashierPin)?.let {
+        val cashier = cashierPin?.takeIf { it.isNotBlank() }
+        val pinError = if (cashier == null) {
+            PinPolicy.validateNewPin(ownerPin, "PIN Owner")
+        } else {
+            PinPolicy.validatePinPair(ownerPin, cashier)
+        }
+        pinError?.let {
             emitToast(it)
             return false
         }
         viewModelScope.launch {
             try {
+                val base = repo.getStoreSettings() ?: StoreSettingsEntity()
                 val ownerSalt = CryptoUtil.generateSaltHex()
                 val ownerHash = CryptoUtil.hashPin(ownerPin, ownerSalt)
-                val cashierSalt = CryptoUtil.generateSaltHex()
-                val cashierHash = CryptoUtil.hashPin(cashierPin, cashierSalt)
+                val cashierSalt = cashier?.let { CryptoUtil.generateSaltHex() }
+                val cashierHash = cashier?.let { CryptoUtil.hashPin(it, cashierSalt!!) }
                 repo.updateStoreSettings(
-                    coreData.value.settings.copy(
+                    base.copy(
                         storeName = storeName.trim(),
                         storeAddress = storeAddress.trim(),
                         storePhone = storePhone.trim(),
@@ -1593,6 +1681,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                         pinSalt = ownerSalt,
                         cashierPinHash = cashierHash,
                         cashierPinSalt = cashierSalt,
+                        accountMode = if (cashier == null) AccountModes.SOLO else AccountModes.TIM,
                         requirePinLoginOnLaunch = true,
                         onboardingCompleted = true,
                         pinChangeRequired = false
@@ -1611,35 +1700,48 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         return true
     }
 
-    /** Ganti PIN wajib untuk instalasi lama setelah upgrade. */
-    fun completeRequiredPinChange(ownerPin: String, cashierPin: String): Boolean {
-        PinPolicy.validatePinPair(ownerPin, cashierPin)?.let {
+    /**
+     * Buat/ganti PIN wajib: instalasi lama setelah upgrade, atau setelah
+     * restore backup polos yang memang tidak membawa PIN.
+     * [cashierPin] null/kosong = mode solo. Settings lain (nama usaha,
+     * bank, QRIS, printer) dipertahankan dari database.
+     */
+    fun completeRequiredPinChange(ownerPin: String, cashierPin: String?): Boolean {
+        val cashier = cashierPin?.takeIf { it.isNotBlank() }
+        val pinError = if (cashier == null) {
+            PinPolicy.validateNewPin(ownerPin, "PIN Owner")
+        } else {
+            PinPolicy.validatePinPair(ownerPin, cashier)
+        }
+        pinError?.let {
             emitToast(it)
             return false
         }
         viewModelScope.launch {
             try {
+                val base = repo.getStoreSettings() ?: StoreSettingsEntity()
                 val ownerSalt = CryptoUtil.generateSaltHex()
                 val ownerHash = CryptoUtil.hashPin(ownerPin, ownerSalt)
-                val cashierSalt = CryptoUtil.generateSaltHex()
-                val cashierHash = CryptoUtil.hashPin(cashierPin, cashierSalt)
+                val cashierSalt = cashier?.let { CryptoUtil.generateSaltHex() }
+                val cashierHash = cashier?.let { CryptoUtil.hashPin(it, cashierSalt!!) }
                 repo.updateStoreSettings(
-                    coreData.value.settings.copy(
+                    base.copy(
                         ownerPinHash = ownerHash,
                         ownerPinSalt = ownerSalt,
                         pinHash = ownerHash,
                         pinSalt = ownerSalt,
                         cashierPinHash = cashierHash,
                         cashierPinSalt = cashierSalt,
+                        accountMode = if (cashier == null) AccountModes.SOLO else AccountModes.TIM,
                         onboardingCompleted = true,
                         pinChangeRequired = false
                     )
                 )
                 _currentUserRole.value = UserRoles.OWNER
                 _isPinUnlocked.value = true
-                emitToast("PIN berhasil diganti. Selamat bekerja.")
+                emitToast("PIN berhasil dibuat. Selamat bekerja.")
             } catch (e: Exception) {
-                emitToast(e.message ?: "Gagal mengganti PIN.")
+                emitToast(e.message ?: "Gagal membuat PIN.")
             }
         }
         return true
@@ -1681,10 +1783,11 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     fun onAppForegrounded() {
+        _dayTicker.value = System.currentTimeMillis()
         val backgroundedAt = backgroundedAtMillis
         backgroundedAtMillis = 0L
         if (backgroundedAt == 0L) return
-        val settings = coreData.value.settings
+        val settings = settingsNow() ?: coreData.value.settings
         val awayMillis = System.currentTimeMillis() - backgroundedAt
         if (
             settings.onboardingCompleted &&
@@ -1740,11 +1843,11 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         }
     }
 
-    // --- Encrypted Backup & Restore (.posbackup) ---
+    // --- Backup & Restore (JSON polos baru, .posbackup lama tetap dibaca) ---
 
     /**
      * Kumpulkan gambar (logo, QRIS, foto nota, foto produk lokal) untuk ikut
-     * di dalam file backup terenkripsi. Gambar yang hilang atau terlalu besar
+     * di dalam file backup. Gambar yang hilang atau terlalu besar
      * dilewati dan dihitung agar pengguna diberi tahu.
      */
     private suspend fun snapshotWithEmbeddedImages(): Pair<com.ihamzah.tenposlite.data.BackupPayloadData, Int> {
@@ -1780,20 +1883,17 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         return snapshot.copy(embeddedImages = embedded) to skipped
     }
 
-    fun writeEncryptedBackupToUri(context: Context, uri: Uri, passphrase: String, fileName: String) {
-        if (passphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
-            emitToast("Kata sandi cadangan minimal $MIN_BACKUP_PASSPHRASE_LENGTH karakter.")
-            return
-        }
+    /** Backup baru tanpa kata sandi: JSON polos ke file pilihan pengguna (Drive). */
+    fun writePlainBackupToUri(context: Context, uri: Uri, fileName: String) {
         viewModelScope.launch {
             _isCryptoBusy.value = true
             try {
                 val (snapshot, skippedImages) = snapshotWithEmbeddedImages()
-                val (encryptedBytes, checksumShort) = withContext(Dispatchers.Default) {
-                    CryptoUtil.encryptBackup(snapshot, passphrase)
+                val (bytes, checksumShort) = withContext(Dispatchers.Default) {
+                    CryptoUtil.encodePlainBackup(snapshot)
                 }
                 withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { it.write(encryptedBytes) }
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
                         ?: throw IllegalStateException("File tujuan tidak bisa ditulis.")
                 }
                 repo.logBackupHistory(fileName, "BACKUP", snapshot.totalRecordCount(), checksumShort)
@@ -1812,35 +1912,43 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         }
     }
 
-    fun decryptBackupForPreview(context: Context, uri: Uri, passphrase: String, displayName: String) {
-        if (passphrase.isEmpty()) {
-            emitToast("Masukkan kata sandi cadangan.")
-            return
+    private suspend fun readBackupBytes(context: Context, uri: Uri): ByteArray =
+        withContext(Dispatchers.IO) {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read < 0) break
+                    buffer.write(chunk, 0, read)
+                    if (buffer.size() > CryptoUtil.MAX_BACKUP_FILE_BYTES) {
+                        throw IllegalStateException(
+                            "File cadangan terlalu besar (maksimal ${CryptoUtil.MAX_BACKUP_FILE_BYTES / (1024 * 1024)} MB)."
+                        )
+                    }
+                }
+                buffer.toByteArray()
+            } ?: throw IllegalStateException("File tidak bisa dibaca.")
         }
+
+    /**
+     * Pratinjau restore. Backup polos langsung terbuka; backup lama
+     * terenkripsi meminta kata sandi lewat [restoreNeedsPassphrase].
+     */
+    fun previewBackup(context: Context, uri: Uri, passphrase: String?, displayName: String) {
         viewModelScope.launch {
             _isCryptoBusy.value = true
             try {
-                val bytes = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        val buffer = java.io.ByteArrayOutputStream()
-                        val chunk = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(chunk)
-                            if (read < 0) break
-                            buffer.write(chunk, 0, read)
-                            if (buffer.size() > CryptoUtil.MAX_BACKUP_FILE_BYTES) {
-                                throw IllegalStateException(
-                                    "File cadangan terlalu besar (maksimal ${CryptoUtil.MAX_BACKUP_FILE_BYTES / (1024 * 1024)} MB)."
-                                )
-                            }
-                        }
-                        buffer.toByteArray()
-                    } ?: throw IllegalStateException("File tidak bisa dibaca.")
-                }
+                val bytes = readBackupBytes(context, uri)
                 val preview = withContext(Dispatchers.Default) {
-                    CryptoUtil.decryptBackup(bytes, passphrase)
+                    CryptoUtil.decodeBackup(bytes, passphrase)
                 }
+                _restoreNeedsPassphrase.value = false
                 _restorePreview.value = preview to displayName
+            } catch (e: BackupNeedsPassphraseException) {
+                _restorePreview.value = null
+                _restoreNeedsPassphrase.value = true
+                emitToast(e.message ?: "File cadangan lama ini terenkripsi.")
             } catch (e: IllegalStateException) {
                 _restorePreview.value = null
                 emitToast(e.message ?: "File cadangan tidak bisa dibaca. Data lama aman.")
@@ -1858,28 +1966,30 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     fun cancelRestorePreview() {
         _restorePreview.value = null
+        _restoreNeedsPassphrase.value = false
     }
 
     /** Buka snapshot pengaman terakhir yang dibuat sebelum pemulihan sebelumnya. */
-    fun decryptSafetySnapshotForPreview(context: Context, passphrase: String) {
-        if (passphrase.isEmpty()) {
-            emitToast("Masukkan kata sandi yang dipakai saat pemulihan sebelumnya.")
-            return
-        }
+    fun previewSafetySnapshot(context: Context, passphrase: String?) {
         viewModelScope.launch {
             _isCryptoBusy.value = true
             try {
                 val safetyFile = withContext(Dispatchers.IO) {
                     context.filesDir.listFiles { file ->
                         file.isFile && file.name.startsWith("backup-pengaman-") &&
-                            file.name.endsWith(".posbackup")
+                            (file.name.endsWith(".json") || file.name.endsWith(".posbackup"))
                     }?.maxByOrNull { it.lastModified() }
                 } ?: throw IllegalStateException("Belum ada snapshot pengaman di perangkat ini.")
                 val bytes = withContext(Dispatchers.IO) { safetyFile.readBytes() }
                 val preview = withContext(Dispatchers.Default) {
-                    CryptoUtil.decryptBackup(bytes, passphrase)
+                    CryptoUtil.decodeBackup(bytes, passphrase)
                 }
+                _restoreNeedsPassphrase.value = false
                 _restorePreview.value = preview to safetyFile.name
+            } catch (e: BackupNeedsPassphraseException) {
+                _restorePreview.value = null
+                _restoreNeedsPassphrase.value = true
+                emitToast(e.message ?: "Snapshot pengaman lama ini terenkripsi.")
             } catch (e: IllegalStateException) {
                 _restorePreview.value = null
                 emitToast(e.message ?: "Snapshot pengaman tidak bisa dibaca. Data lama aman.")
@@ -1896,12 +2006,13 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     /**
-     * Pulihkan data setelah pratinjau dan PIN Owner.
-     * Sebelum data ditimpa, data saat ini disimpan sebagai file pengaman
-     * terenkripsi di penyimpanan aplikasi dengan kata sandi yang sama.
-     * Setelah berhasil, sesi dikunci dan wajib login dengan PIN hasil restore.
+     * Pulihkan data setelah pratinjau dan PIN Owner saat ini.
+     * Sebelum data ditimpa, data saat ini disimpan sebagai snapshot pengaman
+     * JSON polos tanpa PIN di penyimpanan privat aplikasi. Setelah berhasil,
+     * sesi dikunci: backup lama login dengan PIN dari file, backup polos
+     * wajib membuat PIN baru.
      */
-    fun confirmRestore(context: Context, passphrase: String) {
+    fun confirmRestore(context: Context) {
         val pending = _restorePreview.value ?: return
         viewModelScope.launch {
             _isCryptoBusy.value = true
@@ -1909,10 +2020,10 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                 // 1) Snapshot pengaman data saat ini. Gagal = restore dibatalkan.
                 val (currentSnapshot, _) = snapshotWithEmbeddedImages()
                 val (safetyBytes, _) = withContext(Dispatchers.Default) {
-                    CryptoUtil.encryptBackup(currentSnapshot, passphrase)
+                    CryptoUtil.encodePlainBackup(currentSnapshot)
                 }
                 val safetyName = "backup-pengaman-" +
-                    SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".posbackup"
+                    SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + ".json"
                 withContext(Dispatchers.IO) {
                     java.io.File(context.filesDir, safetyName).writeBytes(safetyBytes)
                 }
@@ -1960,12 +2071,17 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                 // 3) Timpa data, lalu kunci sesi.
                 repo.restoreSnapshot(restored, pending.second, pending.first.checksumShort)
                 _restorePreview.value = null
+                _restoreNeedsPassphrase.value = false
                 _cart.value = emptyMap()
                 logoutOrLockAccount()
                 emitToast(
-                    "Data berhasil dipulihkan. Masuk lagi dengan PIN dari file cadangan. " +
-                        "Data sebelum pemulihan tersimpan sebagai $safetyName di penyimpanan aplikasi " +
-                        "dengan kata sandi yang sama."
+                    if (pending.first.requiresNewPin) {
+                        "Data berhasil dipulihkan. Buat PIN baru untuk masuk. " +
+                            "Data sebelum pemulihan tersimpan sebagai $safetyName di penyimpanan aplikasi."
+                    } else {
+                        "Data berhasil dipulihkan. Masuk lagi dengan PIN dari file cadangan. " +
+                            "Data sebelum pemulihan tersimpan sebagai $safetyName di penyimpanan aplikasi."
+                    }
                 )
             } catch (e: Exception) {
                 emitToast("Gagal memulihkan data: ${e.message}. Data lama tidak ditimpa.")
@@ -1978,7 +2094,6 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     companion object {
         /** Sesi dikunci bila aplikasi di latar belakang 2 menit atau lebih. */
         const val SESSION_LOCK_AFTER_BACKGROUND_MILLIS = 2 * 60 * 1000L
-        const val MIN_BACKUP_PASSPHRASE_LENGTH = 10
         private const val MAX_EMBEDDED_IMAGE_BYTES = 3L * 1024 * 1024
         private const val MAX_EMBEDDED_IMAGES_TOTAL_BYTES = 24L * 1024 * 1024
     }

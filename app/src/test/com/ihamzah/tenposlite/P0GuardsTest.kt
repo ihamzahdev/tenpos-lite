@@ -1,5 +1,6 @@
 package com.ihamzah.tenposlite
 
+import com.ihamzah.tenposlite.data.AccountModes
 import com.ihamzah.tenposlite.data.AppliedDiscount
 import com.ihamzah.tenposlite.data.BackupPayloadData
 import com.ihamzah.tenposlite.data.CartItem
@@ -32,21 +33,28 @@ class P0GuardsTest {
 
     // --- PIN policy ---
     @Test
-    fun pinPolicy_rejectsWeakPins() {
-        assertNotNull(PinPolicy.validateNewPin("12345")) // terlalu pendek
+    fun pinPolicy_acceptsEasyPinsAndRejectsInvalidShape() {
+        // PIN bebas 4-6 digit: urut, sama semua, dan pola berulang boleh.
+        assertNull(PinPolicy.validateNewPin("1234"))
+        assertNull(PinPolicy.validateNewPin("1111"))
+        assertNull(PinPolicy.validateNewPin("12345"))
+        assertNull(PinPolicy.validateNewPin("123456"))
+        assertNull(PinPolicy.validateNewPin("654321"))
+        assertNull(PinPolicy.validateNewPin("121212"))
+        assertNull(PinPolicy.validateNewPin("482916"))
+
+        assertNotNull(PinPolicy.validateNewPin("123")) // terlalu pendek
         assertNotNull(PinPolicy.validateNewPin("1234567")) // terlalu panjang
-        assertNotNull(PinPolicy.validateNewPin("111111")) // sama semua
-        assertNotNull(PinPolicy.validateNewPin("123456")) // berurutan naik
-        assertNotNull(PinPolicy.validateNewPin("654321")) // berurutan turun
-        assertNotNull(PinPolicy.validateNewPin("123123")) // pola berulang
-        assertNotNull(PinPolicy.validateNewPin("121212")) // pola berulang
-        assertNotNull(PinPolicy.validateNewPin("12a456")) // bukan angka
+        assertNotNull(PinPolicy.validateNewPin("12a4")) // bukan angka
+        assertNotNull(PinPolicy.validateNewPin("")) // kosong
     }
 
     @Test
-    fun pinPolicy_acceptsReasonablePinAndRejectsEqualPair() {
-        assertNull(PinPolicy.validateNewPin("482916"))
+    fun pinPolicy_rejectsEqualOwnerCashierPairOnly() {
+        assertNull(PinPolicy.validatePinPair("1234", "1111"))
         assertNull(PinPolicy.validatePinPair("482916", "730154"))
+        // Sama persis tetap ditolak agar peran Owner/Kasir bisa dibedakan.
+        assertNotNull(PinPolicy.validatePinPair("1234", "1234"))
         assertNotNull(PinPolicy.validatePinPair("482916", "482916"))
     }
 
@@ -179,7 +187,8 @@ class P0GuardsTest {
             cashierPinHash = "hash-kasir",
             cashierPinSalt = "salt-kasir",
             onboardingCompleted = true,
-            pinChangeRequired = false
+            pinChangeRequired = false,
+            accountMode = AccountModes.TIM
         ),
         backupHistory = emptyList()
     )

@@ -4,7 +4,7 @@
 
 Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yang berjalan secara lokal, tanpa server Tenta Core untuk transaksi sehari-hari.
 
-> **Status: Release Candidate (source).** CI hijau untuk build debug, tetapi uji HP fisik Samsung A04 Android 14 tetap crash saat aplikasi dibuka pada instal bersih, termasuk setelah perbaikan ringan 1.1.1. Akar crash ditemukan dari log perangkat: `ClassNotFoundException` untuk `MainActivity` karena source Kotlin di `app/src/main/com/...` tidak terdaftar sebagai source set AGP, sehingga kelas aplikasi tidak masuk DEX meski CI hijau. Versi 1.1.3 mendaftarkan source set itu secara eksplisit dan menggabungkan build diagnostik startup; belum terbukti sembuh sebelum artifact-nya diuji ulang di A04. Jangan sebut versi ini stabil sebelum uji HP fisik dan kasir lulus.
+> **Status: Release Candidate (source), belum rilis publik.** Versi 1.1.3 sudah diuji di Samsung A04 Android 14: aplikasi berjalan lancar, setup usaha bagus, printer Bluetooth EPPos RPP02 PASS, dan cetak otomatis PASS. Versi 1.1.4 memperbaiki feedback uji tersebut (setup awal muncul lagi setelah aplikasi dibuka ulang, hitungan penjualan hari ini, backup tanpa kata sandi, checkout QRIS/Transfer lebih cepat, mode solo/tim, dan PIN bebas) dan masih perlu diuji ulang di HP fisik sebelum disebut stabil. Dukungan HP Android 8/RAM 2 GB sungguhan, OCR, restore nyata, dan APK release bertanda tangan belum terbukti penuh.
 
 ## Persyaratan perangkat
 
@@ -16,9 +16,10 @@ Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yan
 - Transaksi kasir, katalog produk, diskon, dan metode pembayaran lokal.
 - Pengelolaan stok, ringkasan keuangan, serta laporan laba-rugi.
 - Pemindaian nota melalui OCR ML Kit unbundled (model diunduh sekali lewat Google Play Services, lalu berjalan di perangkat); input manual selalu tersedia.
-- Backup/restore terenkripsi melalui pemilih berkas Android (*Storage Access Framework*); penyimpanan Drive dapat dipilih apabila tersedia di perangkat. Bukan sinkronisasi otomatis ke Google Drive.
+- Backup/restore melalui pemilih berkas Android (*Storage Access Framework*), sehingga pengguna bisa menyimpan file cadangan JSON ke Google Drive pribadinya. Backup baru tidak memakai kata sandi dan tidak membawa PIN/hash PIN; setelah restore pengguna membuat PIN baru. File cadangan lama yang terenkripsi (`.posbackup`) tetap bisa dibuka dengan kata sandinya. Ini bukan sinkronisasi otomatis ke Google Drive, dan file cadangan berisi data usaha sehingga jangan dibagikan ke orang lain.
+- Checkout QRIS dan Transfer hanya pilihan metode pembayaran agar transaksi cepat selesai: tanpa gambar QRIS, nomor rekening, atau checklist penerimaan di layar checkout. Data QRIS/rekening di pengaturan tetap bisa disimpan untuk kebutuhan lain.
 - Dukungan cetak ke printer Bluetooth ESC/POS, bergantung kompatibilitas printer/perangkat.
-- Instalasi baru mulai kosong lewat onboarding: Owner membuat PIN sendiri, tidak ada PIN bawaan dan tidak ada produk/rekening contoh yang terpasang otomatis. Produk contoh berlabel [Contoh] hanya dimuat bila dipilih.
+- Instalasi baru mulai kosong lewat onboarding: pengguna memilih usaha dijalankan sendiri (mode solo, cukup PIN pemilik) atau ada kasir/karyawan (mode tim, PIN Owner dan PIN Kasir). PIN bebas 4-6 digit, boleh mudah diingat, tetapi PIN Owner dan PIN Kasir tidak boleh sama agar peran bisa dibedakan. Tidak ada PIN bawaan dan tidak ada produk/rekening contoh yang terpasang otomatis. Produk contoh berlabel [Contoh] hanya dimuat bila dipilih.
 - Slot promosi internal: **konfigurasi JSON masih contoh lokal**. Pengambilan konfigurasi jarak jauh dan SDK AdMob belum diimplementasikan.
 
 ## Unduh APK

@@ -219,6 +219,20 @@ interface TenPosDao {
     @Query("DELETE FROM store_settings")
     suspend fun clearStoreSettings()
 
+    // Update lockout terarah: tidak pernah menimpa seluruh baris settings,
+    // jadi snapshot basi tidak bisa menghapus PIN/onboarding.
+    @Query(
+        "UPDATE store_settings SET ownerPinFailedAttempts = :attempts, " +
+            "ownerPinLockedUntilMs = :lockedUntilMs WHERE id = 1"
+    )
+    suspend fun updateOwnerPinLockout(attempts: Int, lockedUntilMs: Long)
+
+    @Query(
+        "UPDATE store_settings SET cashierPinFailedAttempts = :attempts, " +
+            "cashierPinLockedUntilMs = :lockedUntilMs WHERE id = 1"
+    )
+    suspend fun updateCashierPinLockout(attempts: Int, lockedUntilMs: Long)
+
     // --- Backup History ---
     @Query("SELECT * FROM backup_history ORDER BY createdAt DESC")
     fun observeBackupHistory(): Flow<List<BackupHistoryEntity>>

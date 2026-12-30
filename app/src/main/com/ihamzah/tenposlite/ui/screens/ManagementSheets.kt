@@ -68,6 +68,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.ihamzah.tenposlite.data.CategoryEntity
+import com.ihamzah.tenposlite.data.AccountModes
 import com.ihamzah.tenposlite.data.ProductEntity
 import com.ihamzah.tenposlite.data.ProductUnits
 import com.ihamzah.tenposlite.data.StoreSettingsEntity
@@ -537,6 +538,7 @@ fun StoreSettingsDialog(
     onRemoveStoreLogo: () -> Unit,
     onUpdateOwnerPin: (String) -> Boolean,
     onUpdateCashierPin: (String) -> Boolean,
+    onRemoveCashierPin: () -> Unit = {},
     onSetRequireLoginOnLaunch: (Boolean) -> Unit
 ) {
     var storeName by remember(settings) { mutableStateOf(settings.storeName) }
@@ -550,7 +552,10 @@ fun StoreSettingsDialog(
     var allowNegative by remember(settings) { mutableStateOf(settings.allowNegativeStock) }
     var requireLogin by remember(settings) { mutableStateOf(settings.requirePinLoginOnLaunch) }
     var ownerPinInput by remember { mutableStateOf("") }
+    var ownerPinConfirm by remember { mutableStateOf("") }
     var cashierPinInput by remember { mutableStateOf("") }
+    var cashierPinConfirm by remember { mutableStateOf("") }
+    val isTeam = settings.accountMode == AccountModes.TIM
 
     val qrisPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPickQrisImage(uri)
@@ -756,7 +761,7 @@ fun StoreSettingsDialog(
                 }
 
                 HorizontalDivider(color = BorderHairline)
-                Text("3. Akun & PIN Lokal (Owner & Kasir)", style = MaterialTheme.typography.titleSmall, color = ForestGreen)
+                Text(if (isTeam) "3. Akun & PIN Lokal (Mode Tim: Owner & Kasir)" else "3. Akun & PIN Lokal (Mode Solo)", style = MaterialTheme.typography.titleSmall, color = ForestGreen)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -765,7 +770,7 @@ fun StoreSettingsDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Wajib Login PIN saat buka aplikasi", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Jika aktif, pengguna memilih akun Kasir/Owner & memasukkan PIN saat aplikasi dibuka.",
+                            if (isTeam) "Jika aktif, pengguna memilih akun Kasir/Owner & memasukkan PIN saat aplikasi dibuka." else "Jika aktif, PIN pemilik diminta saat aplikasi dibuka.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -781,7 +786,7 @@ fun StoreSettingsDialog(
                     )
                 }
 
-                // Change Owner PIN
+                // Ganti PIN Owner (dengan konfirmasi)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -789,27 +794,45 @@ fun StoreSettingsDialog(
                     OutlinedTextField(
                         value = ownerPinInput,
                         onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) ownerPinInput = it },
-                        label = { Text("PIN Owner Baru (6 digit)") },
+                        label = { Text("PIN Owner Baru (4-6 digit)") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_owner_pin_input")
+                        modifier = Modifier.weight(1f).testTag("settings_owner_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = ownerPinConfirm,
+                        onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) ownerPinConfirm = it },
+                        label = { Text("Ulangi PIN Owner") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        isError = ownerPinConfirm.isNotEmpty() && ownerPinInput != ownerPinConfirm,
+                        modifier = Modifier.weight(1f).testTag("settings_owner_pin_confirm")
                     )
                     Button(
                         onClick = {
-                            if (onUpdateOwnerPin(ownerPinInput)) ownerPinInput = ""
+                            if (onUpdateOwnerPin(ownerPinInput)) {
+                                ownerPinInput = ""
+                                ownerPinConfirm = ""
+                            }
                         },
-                        enabled = ownerPinInput.length == 6,
+                        enabled = ownerPinInput.length in 4..6 && ownerPinInput == ownerPinConfirm,
                         colors = ButtonDefaults.buttonColors(containerColor = ForestGreen),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .testTag("settings_save_owner_pin_button")
+                        modifier = Modifier.height(50.dp).testTag("settings_save_owner_pin_button")
                     ) { Text("Simpan") }
                 }
 
-                // Change Cashier PIN
+                // PIN Kasir: mode solo menambah kasir, mode tim mengganti/menonaktifkan
+                Text(
+                    if (isTeam) {
+                        "Mode tim aktif. Ganti PIN Kasir di bawah, atau nonaktifkan untuk kembali solo."
+                    } else {
+                        "Mode solo: usaha dijalankan sendiri. Isi PIN Kasir bila nanti ada karyawan."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -817,24 +840,42 @@ fun StoreSettingsDialog(
                     OutlinedTextField(
                         value = cashierPinInput,
                         onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) cashierPinInput = it },
-                        label = { Text("PIN Kasir Baru (6 digit)") },
+                        label = { Text(if (isTeam) "PIN Kasir Baru (4-6 digit)" else "PIN Kasir (4-6 digit)") },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_cashier_pin_input")
+                        modifier = Modifier.weight(1f).testTag("settings_cashier_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = cashierPinConfirm,
+                        onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) cashierPinConfirm = it },
+                        label = { Text("Ulangi PIN Kasir") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        singleLine = true,
+                        isError = cashierPinConfirm.isNotEmpty() && cashierPinInput != cashierPinConfirm,
+                        modifier = Modifier.weight(1f).testTag("settings_cashier_pin_confirm")
                     )
                     Button(
                         onClick = {
-                            if (onUpdateCashierPin(cashierPinInput)) cashierPinInput = ""
+                            if (onUpdateCashierPin(cashierPinInput)) {
+                                cashierPinInput = ""
+                                cashierPinConfirm = ""
+                            }
                         },
-                        enabled = cashierPinInput.length == 6,
+                        enabled = cashierPinInput.length in 4..6 && cashierPinInput == cashierPinConfirm,
                         colors = ButtonDefaults.buttonColors(containerColor = ForestGreen),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .testTag("settings_save_cashier_pin_button")
-                    ) { Text("Simpan") }
+                        modifier = Modifier.height(50.dp).testTag("settings_save_cashier_pin_button")
+                    ) { Text(if (isTeam) "Simpan" else "Tambah") }
+                }
+                if (isTeam) {
+                    OutlinedButton(
+                        onClick = onRemoveCashierPin,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_remove_cashier_pin_button")
+                    ) {
+                        Text("Nonaktifkan PIN Kasir (Kembali Solo)")
+                    }
                 }
 
                 Row(
@@ -843,7 +884,7 @@ fun StoreSettingsDialog(
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
                     Text(
-                        "Ubah PIN secara berkala untuk menjaga keamanan data toko Anda.",
+                        "PIN bebas, boleh mudah diingat. Jangan bagikan PIN Owner ke kasir.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )

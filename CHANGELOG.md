@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.4 (belum dirilis)
+- Hasil uji Samsung A04 untuk 1.1.3: aplikasi berjalan lancar, setup usaha bagus, printer Bluetooth EPPos RPP02 PASS, dan cetak otomatis PASS. Versi ini memperbaiki feedback uji tersebut dan perlu diuji ulang di HP fisik.
+- Bug setup awal muncul lagi setelah aplikasi ditutup/dibuka diperbaiki. Akar masalahnya: layar login membaca pengaturan dari snapshot data utama yang belum dimuat sebelum masuk, lalu penulisan lockout PIN salah menimpa seluruh baris pengaturan dengan nilai kosong. Sekarang gerbang login membaca pengaturan terkini dari database dan lockout hanya mengubah kolom lockout, sehingga nama usaha, PIN, dan status onboarding tidak reset.
+- Penjualan hari ini kini menampilkan tanggalnya dan batas harinya bergeser setelah tengah malam walau aplikasi dibiarkan terbuka, agar reset kalender tidak terlihat seperti transaksi hilang. Semua transaksi lunas pada hari yang sama tetap terhitung; transaksi batal dan hari lain tidak ikut.
+- Setup awal menanyakan usaha dijalankan sendiri atau ada kasir/karyawan. Mode solo cukup nama usaha + PIN pemilik dan tidak dipaksa membuat PIN Kasir; mode tim memakai PIN Owner + PIN Kasir. PIN Kasir bisa ditambah/dinonaktifkan nanti di Pengaturan. Instalasi lama yang sudah punya PIN Kasir tetap mode tim, yang belum punya menjadi solo tanpa onboarding ulang (database versi 9).
+- PIN bebas 4-6 digit: angka urut, sama semua, dan pola berulang boleh dipakai. Konfirmasi PIN tetap wajib, dan PIN Owner tidak boleh sama dengan PIN Kasir pada mode tim agar peran bisa dibedakan.
+- Backup baru tanpa kata sandi: file JSON disimpan lewat pemilih berkas Android sehingga bisa langsung ke Google Drive pribadi pengguna. PIN/hash PIN tidak ikut di dalam file, jadi setelah restore pengguna membuat PIN baru dan data usaha hasil restore tidak tertimpa setup awal. Backup lama terenkripsi `.posbackup` tetap bisa dibuka dengan kata sandinya.
+- Checkout QRIS dan Transfer hanya pilihan metode: tanpa gambar QRIS, nomor rekening, dan checklist penerimaan, sehingga bisa langsung menyelesaikan transaksi. Data QRIS/rekening di pengaturan tetap ada.
+- Teks tombol Tutup pada Cadangkan & Pulihkan Data dan Kosongkan pada Checkout diberi warna eksplisit dan judul tidak lagi menekan tombol di layar sempit. Grid kategori/produk kasir dirapatkan (padding dan jarak lebih kecil, gambar produk 16:10) tanpa mengecilkan target sentuh kategori di bawah 48 dp.
+- `versionCode` naik ke 6. Belum terbukti: HP Android 8/RAM 2 GB sungguhan, OCR unbundled, restore nyata dari Drive, dan APK release bertanda tangan R8.
+
 ## 1.1.3 (belum dirilis)
 - Akar crash startup ditemukan dari log Samsung A04: `ClassNotFoundException: com.ihamzah.tenposlite.MainActivity`. Source Kotlin berada di `app/src/main/com/...` dan test di `app/src/test/com/...`, bukan folder `java/`/`kotlin/` bawaan AGP, sehingga build/CI hijau tanpa mengompilasi kelas aplikasi ke DEX.
 - `app/build.gradle.kts` kini mendaftarkan source set main/test/androidTest secara eksplisit ke root paket yang ada, dan ada test penjaga yang memastikan `MainActivity` serta kelas inti benar-benar ada di classpath. Layout folder nonstandar dipertahankan agar perbaikan satu commit bersih; pemindahan ke `java/com/...` bisa menyusul terpisah.

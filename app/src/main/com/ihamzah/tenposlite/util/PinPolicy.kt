@@ -2,31 +2,21 @@ package com.ihamzah.tenposlite.util
 
 /**
  * Aturan PIN baru dan pembatas percobaan PIN.
- * PIN aplikasi selalu 6 digit angka.
+ * PIN aplikasi 4-6 digit angka, bebas dipilih pengguna.
  */
 object PinPolicy {
-    const val PIN_LENGTH = 6
+    const val PIN_MIN_LENGTH = 4
+    const val PIN_MAX_LENGTH = 6
 
-    /** Mengembalikan pesan kesalahan, atau null bila PIN boleh dipakai. */
+    /**
+     * PIN bebas: 4-6 digit angka. Angka urut (1234), sama semua (1111),
+     * atau pola berulang boleh dipakai sesuai pilihan pengguna; yang wajib
+     * hanya konfirmasi PIN yang sama saat membuat/mengganti.
+     * Mengembalikan pesan kesalahan, atau null bila PIN boleh dipakai.
+     */
     fun validateNewPin(pin: String, label: String = "PIN"): String? {
-        if (pin.length != PIN_LENGTH || !pin.all { it.isDigit() }) {
-            return "$label harus $PIN_LENGTH digit angka."
-        }
-        if (pin.all { it == pin[0] }) {
-            return "$label terlalu mudah ditebak. Hindari angka yang sama semua."
-        }
-        val digits = pin.map { it.digitToInt() }
-        val ascending = digits.zipWithNext().all { (a, b) -> b == a + 1 }
-        val descending = digits.zipWithNext().all { (a, b) -> b == a - 1 }
-        if (ascending || descending) {
-            return "$label terlalu mudah ditebak. Hindari angka berurutan."
-        }
-        val firstHalf = pin.substring(0, 3)
-        if (firstHalf == pin.substring(3)) {
-            return "$label terlalu mudah ditebak. Hindari pola berulang."
-        }
-        if (pin.substring(0, 2).repeat(3) == pin) {
-            return "$label terlalu mudah ditebak. Hindari pola berulang."
+        if (pin.length !in PIN_MIN_LENGTH..PIN_MAX_LENGTH || !pin.all { it.isDigit() }) {
+            return "$label harus $PIN_MIN_LENGTH-$PIN_MAX_LENGTH digit angka."
         }
         return null
     }
@@ -34,6 +24,8 @@ object PinPolicy {
     fun validatePinPair(ownerPin: String, cashierPin: String): String? {
         validateNewPin(ownerPin, "PIN Owner")?.let { return it }
         validateNewPin(cashierPin, "PIN Kasir")?.let { return it }
+        // PIN sama membuat peran Owner/Kasir tidak bisa dibedakan saat login
+        // dan elevasi Owner, jadi tetap ditolak khusus untuk mode tim.
         if (ownerPin == cashierPin) {
             return "PIN Owner dan PIN Kasir tidak boleh sama."
         }

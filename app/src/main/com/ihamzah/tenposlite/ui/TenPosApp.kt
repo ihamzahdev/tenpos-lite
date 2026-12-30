@@ -148,10 +148,25 @@ fun TenPosApp(viewModel: TenPosViewModel) {
         return
     }
 
-    val needsOnboarding = !currentSettings.onboardingCompleted ||
-        (currentSettings.ownerPinHash.isNullOrBlank() && currentSettings.pinHash.isNullOrBlank())
-    if (needsOnboarding) {
+    // Onboarding hanya instalasi baru. Settings yang sudah onboarding tetapi
+    // belum punya PIN (setelah restore backup polos) masuk gerbang buat PIN,
+    // bukan setup nama usaha ulang.
+    if (!currentSettings.onboardingCompleted) {
         OnboardingScreen(onComplete = viewModel::completeOnboarding)
+        return
+    }
+
+    val hasOwnerPin = !currentSettings.ownerPinHash.isNullOrBlank() ||
+        !currentSettings.pinHash.isNullOrBlank()
+    if (!hasOwnerPin) {
+        RequiredPinChangeScreen(
+            accountMode = currentSettings.accountMode,
+            title = "Buat PIN Baru",
+            subtitle = "Data usaha Anda sudah dipulihkan. Buat PIN baru untuk masuk; " +
+                "file cadangan memang tidak membawa PIN lama.",
+            onComplete = viewModel::completeRequiredPinChange,
+            onLogout = null
+        )
         return
     }
 
@@ -159,6 +174,7 @@ fun TenPosApp(viewModel: TenPosViewModel) {
     if (activeRole == null) {
         LoginPinScreen(
             storeName = currentSettings.storeName,
+            accountMode = currentSettings.accountMode,
             onLoginOwner = viewModel::loginAsOwner,
             onLoginKasir = viewModel::loginAsKasir,
             pinError = lastPinError
@@ -168,6 +184,7 @@ fun TenPosApp(viewModel: TenPosViewModel) {
 
     if (currentSettings.pinChangeRequired) {
         RequiredPinChangeScreen(
+            accountMode = currentSettings.accountMode,
             isOwner = activeRole == UserRoles.OWNER,
             onComplete = viewModel::completeRequiredPinChange,
             onLogout = viewModel::logoutOrLockAccount
@@ -196,7 +213,9 @@ private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
     val scannerState by viewModel.scannerState.collectAsStateWithLifecycle()
     val isCryptoBusy by viewModel.isCryptoBusy.collectAsStateWithLifecycle()
     val restorePreview by viewModel.restorePreview.collectAsStateWithLifecycle()
+    val restoreNeedsPassphrase by viewModel.restoreNeedsPassphrase.collectAsStateWithLifecycle()
     val printerState by viewModel.printerState.collectAsStateWithLifecycle()
+    val dayTicker by viewModel.dayTicker.collectAsStateWithLifecycle()
 
     val isPinEnabled = coreData.settings.requirePinLoginOnLaunch ||
         !coreData.settings.ownerPinHash.isNullOrBlank() ||
@@ -368,6 +387,7 @@ private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
                         onSwitchAccount = viewModel::logoutOrLockAccount,
                         onSaveQuickProduct = { viewModel.saveProduct(it, isNew = true) },
                         onModalVisibilityChanged = { kasirModalOpen = it },
+                        dayTickerMillis = dayTicker,
                         onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
 
@@ -415,6 +435,7 @@ private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
                         isPinEnabled = isPinEnabled,
                         isCryptoBusy = isCryptoBusy,
                         restorePreview = restorePreview,
+                        restoreNeedsPassphrase = restoreNeedsPassphrase,
                         onSaveCategory = viewModel::saveCategory,
                         onDeleteCategory = viewModel::deleteCategory,
                         onSaveProduct = viewModel::saveProduct,
@@ -427,16 +448,17 @@ private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
                         onRemoveStoreLogo = viewModel::removeStoreLogo,
                         onUpdateOwnerPin = viewModel::updateOwnerPin,
                         onUpdateCashierPin = viewModel::updateCashierPin,
+                        onRemoveCashierPin = viewModel::removeCashierPin,
                         onSetRequireLoginOnLaunch = viewModel::setRequirePinLoginOnLaunch,
                         onLockSession = viewModel::logoutOrLockAccount,
                         onConnectPrinter = { dev -> viewModel.connectPrinter(context, dev) },
                         onDisconnectPrinter = viewModel::disconnectPrinter,
                         onTestPrint = { draft -> viewModel.printTestReceiptSmart(context, draft) },
-                        onCreateBackup = { uri, pass, name -> viewModel.writeEncryptedBackupToUri(context, uri, pass, name) },
-                        onDecryptBackup = { uri, pass, name -> viewModel.decryptBackupForPreview(context, uri, pass, name) },
+                        onCreateBackup = { uri, name -> viewModel.writePlainBackupToUri(context, uri, name) },
+                        onPreviewBackup = { uri, pass, name -> viewModel.previewBackup(context, uri, pass, name) },
                         onCancelRestorePreview = viewModel::cancelRestorePreview,
-                        onConfirmRestore = viewModel::confirmRestore,
-                        onDecryptSafetySnapshot = viewModel::decryptSafetySnapshotForPreview,
+                        onConfirmRestore = { viewModel.confirmRestore(context) },
+                        onPreviewSafetySnapshot = { pass -> viewModel.previewSafetySnapshot(context, pass) },
                         onVerifyPinForAction = viewModel::verifyOwnerPin,
                         onSavePromo = viewModel::savePromo,
                         onTogglePromoActive = viewModel::togglePromoActive,

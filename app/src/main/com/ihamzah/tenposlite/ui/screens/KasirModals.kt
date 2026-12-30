@@ -48,8 +48,6 @@ import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -227,15 +225,14 @@ fun CheckoutModalDialog(
     var paymentMethod by remember { mutableStateOf(PaymentMethods.TUNAI) }
     var cashInput by remember(total) { mutableStateOf(total.toString()) }
     var note by remember { mutableStateOf("") }
-    var qrisConfirmed by remember { mutableStateOf(false) }
-    var transferConfirmed by remember { mutableStateOf(false) }
 
     val paidAmount = Formatters.parseRupiahInput(cashInput) ?: 0L
     val changeAmount = (paidAmount - total).coerceAtLeast(0L)
+    // QRIS/Transfer hanya pilihan metode: tanpa gambar QRIS, nomor rekening,
+    // dan checklist penerimaan, supaya transaksi cepat selesai.
     val canSubmit = !isCheckingOut && cartItems.isNotEmpty() && when (paymentMethod) {
         PaymentMethods.TUNAI -> paidAmount >= total
-        PaymentMethods.QRIS -> qrisConfirmed
-        PaymentMethods.TRANSFER -> transferConfirmed
+        PaymentMethods.QRIS, PaymentMethods.TRANSFER -> true
         else -> false
     }
 
@@ -263,11 +260,25 @@ fun CheckoutModalDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Checkout Pembayaran", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
-                    TextButton(onClick = onClearCart, modifier = Modifier.height(48.dp)) {
+                    Text(
+                        "Checkout Pembayaran",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = onClearCart,
+                        colors = androidx.compose.material3.TextButtonDefaults.textButtonColors(
+                            containerColor = StatusErrorBg,
+                            contentColor = StatusError
+                        ),
+                        modifier = Modifier.height(48.dp)
+                    ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp), tint = StatusError)
                         Spacer(Modifier.width(4.dp))
-                        Text("Kosongkan", color = StatusError)
+                        Text("Kosongkan", color = StatusError, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -720,117 +731,8 @@ fun CheckoutModalDialog(
                             }
                         }
                     }
-
-                    PaymentMethods.QRIS -> {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = SurfaceMuted,
-                            border = BorderStroke(1.dp, BorderHairline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val qrFile = settings.qrisImagePath?.let { File(it) }?.takeIf { it.exists() }
-                                if (qrFile != null) {
-                                    AsyncImage(
-                                        model = qrFile,
-                                        contentDescription = "QRIS Statis Toko",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .size(180.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White)
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(120.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(Color.White),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = ForestGreen, modifier = Modifier.size(64.dp))
-                                    }
-                                    Text(
-                                        "Belum ada gambar QRIS. Unggah di tab Manajemen → Pengaturan Toko.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = qrisConfirmed,
-                                onCheckedChange = { qrisConfirmed = it },
-                                colors = CheckboxDefaults.colors(checkedColor = ForestGreen),
-                                modifier = Modifier.testTag("qris_confirm_checkbox")
-                            )
-                            Text(
-                                "Saya telah menandai pembayaran sebagai diterima",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextPrimary
-                            )
-                        }
-                    }
-
-                    PaymentMethods.TRANSFER -> {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = SurfaceMuted,
-                            border = BorderStroke(1.dp, BorderHairline),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(settings.bankName.ifBlank { "Bank belum diatur" }, style = MaterialTheme.typography.labelLarge, color = ForestGreen)
-                                    Text(
-                                        settings.bankAccountNumber.ifBlank { "-" },
-                                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold),
-                                        color = TextPrimary
-                                    )
-                                    Text("a.n. ${settings.bankAccountHolder}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                }
-                                IconButton(
-                                    onClick = {
-                                        PrintExportUtil.copyToClipboard(context, "Rekening", settings.bankAccountNumber)
-                                        onNotify("Nomor rekening disalin.")
-                                    }
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Salin Rekening", tint = ForestGreen)
-                                }
-                            }
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Checkbox(
-                                checked = transferConfirmed,
-                                onCheckedChange = { transferConfirmed = it },
-                                colors = CheckboxDefaults.colors(checkedColor = ForestGreen),
-                                modifier = Modifier.testTag("transfer_confirm_checkbox")
-                            )
-                            Text(
-                                "Dana transfer telah diterima di rekening toko",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextPrimary
-                            )
-                        }
-                    }
+                    // QRIS/Transfer: tanpa detail, langsung bisa selesai.
+                    else -> Unit
                 }
 
                 // Pelanggan (Opsional)
@@ -957,7 +859,7 @@ fun CheckoutModalDialog(
                         onClick = {
                             onConfirmPayment(
                                 paymentMethod,
-                                paidAmount,
+                                if (paymentMethod == PaymentMethods.TUNAI) paidAmount else total,
                                 note,
                                 appliedDiscount,
                                 selectedCustomer?.name,
@@ -965,7 +867,12 @@ fun CheckoutModalDialog(
                             )
                         },
                         enabled = canSubmit,
-                        colors = ButtonDefaults.buttonColors(containerColor = ForestGreen),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ForestGreen,
+                            contentColor = Color.White,
+                            disabledContainerColor = SurfaceMuted,
+                            disabledContentColor = TextSecondary
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .weight(1.7f)

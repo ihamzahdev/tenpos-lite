@@ -29,8 +29,16 @@ data class DecryptedBackupPreview(
     val appVersion: String,
     val checksumShort: String,
     val totalRecords: Int,
-    val data: BackupPayloadData
+    val data: BackupPayloadData,
+    /** true = file lama terenkripsi kata sandi; false = JSON polos baru. */
+    val isEncrypted: Boolean = false,
+    /** true = backup polos tanpa PIN; setelah restore wajib buat PIN baru. */
+    val requiresNewPin: Boolean = false
 )
+
+/** File cadangan lama terenkripsi tetapi kata sandi belum dimasukkan. */
+class BackupNeedsPassphraseException :
+    IllegalStateException("File cadangan lama ini terenkripsi. Masukkan kata sandinya untuk membuka.")
 
 object CryptoUtil {
     private const val PBKDF2_ITERATIONS = 120_000
@@ -145,7 +153,7 @@ object CryptoUtil {
         return md.digest(text.toByteArray(Charsets.UTF_8)).toHex()
     }
 
-    // --- Encrypted Backup (.posbackup) using PBKDF2 + AES-256-GCM ---
+    // --- Backup: JSON polos baru + backup lama terenkripsi (.posbackup) ---
     fun encryptBackup(data: BackupPayloadData, passphrase: String): Pair<ByteArray, String> {
         val dataJson = serializeData(data)
         val dataStr = dataJson.toString()
@@ -250,8 +258,116 @@ object CryptoUtil {
             appVersion = manifest.optString("appVersion", ""),
             checksumShort = actualChecksum.take(12).uppercase(),
             totalRecords = payload.totalRecordCount(),
-            data = payload
+            data = payload,
+            isEncrypted = true,
+            requiresNewPin = false
         )
+    }
+
+    /**
+     * Backup baru tanpa kata sandi: JSON polos yang disimpan pengguna ke
+     * Google Drive pribadinya lewat file picker. PIN/hash TIDAK ikut —
+     * hash PIN 4-6 digit di file polos praktis bisa ditebak offline —
+     * jadi setelah restore pengguna wajib membuat PIN baru.
+     */
+    fun encodePlainBackup(data: BackupPayloadData): Pair<ByteArray, String> {
+        val sanitized = data.copy(
+            storeSettings = data.storeSettings.copy(
+                pinHash = null,
+                pinSalt = null,
+                ownerPinHash = null,
+                ownerPinSalt = null,
+                cashierPinHash = null,
+                cashierPinSalt = null,
+                ownerPinFailedAttempts = 0,
+                ownerPinLockedUntilMs = 0L,
+                cashierPinFailedAttempts = 0,
+                cashierPinLockedUntilMs = 0L,
+                onboardingCompleted = true,
+                pinChangeRequired = true
+            )
+        )
+        val dataJson = serializeData(sanitized)
+        val checksum = sha256Hex(dataJson.toString())
+        val manifest = JSONObject().apply {
+            put("app", "TenPOS")
+            put("formatVersion", 3)
+            put("appVersion", BuildConfig.VERSION_NAME)
+            put("createdAt", System.currentTimeMillis())
+            put("totalRecords", sanitized.totalRecordCount())
+            put("productsCount", sanitized.products.size)
+            put("salesCount", sanitized.sales.size)
+            put("expensesCount", sanitized.expenses.size)
+        }
+        val envelope = JSONObject().apply {
+            put("format", "TENPOS_PLAIN_BACKUP")
+            put("version", 3)
+            put("manifest", manifest)
+            put("checksumSha256", checksum)
+            put("data", dataJson)
+        }
+        return envelope.toString().toByteArray(Charsets.UTF_8) to checksum.take(12).uppercase()
+    }
+
+    fun isEncryptedBackup(fileBytes: ByteArray): Boolean {
+        return runCatching {
+            JSONObject(String(fileBytes, Charsets.UTF_8)).optString("format") ==
+                "TENPOS_ENCRYPTED_BACKUP"
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Buka backup polos baru maupun backup lama terenkripsi.
+     * File terenkripsi tanpa kata sandi melempar [BackupNeedsPassphraseException].
+     */
+    fun decodeBackup(fileBytes: ByteArray, passphrase: String?): DecryptedBackupPreview {
+        require(fileBytes.isNotEmpty()) { "File cadangan kosong." }
+        require(fileBytes.size <= MAX_BACKUP_FILE_BYTES) {
+            "File cadangan terlalu besar (maksimal ${MAX_BACKUP_FILE_BYTES / (1024 * 1024)} MB)."
+        }
+        val envelope = JSONObject(String(fileBytes, Charsets.UTF_8))
+        return when (envelope.optString("format")) {
+            "TENPOS_PLAIN_BACKUP" -> {
+                require(envelope.optInt("version", 3) in 3..3) {
+                    "Versi file cadangan tidak didukung."
+                }
+                val manifest = envelope.getJSONObject("manifest")
+                val dataJson = envelope.getJSONObject("data")
+                val actualChecksum = sha256Hex(dataJson.toString())
+                require(envelope.getString("checksumSha256") == actualChecksum) {
+                    "Checksum tidak cocok! File backup kemungkinan rusak."
+                }
+                val raw = deserializeData(dataJson)
+                // Defensif: file polos tidak boleh membawa PIN/hash.
+                val payload = raw.copy(
+                    storeSettings = raw.storeSettings.copy(
+                        pinHash = null,
+                        pinSalt = null,
+                        ownerPinHash = null,
+                        ownerPinSalt = null,
+                        cashierPinHash = null,
+                        cashierPinSalt = null,
+                        onboardingCompleted = true,
+                        pinChangeRequired = true
+                    )
+                )
+                BackupValidator.validate(payload, requirePins = false)
+                DecryptedBackupPreview(
+                    backupDateMillis = manifest.optLong("createdAt", System.currentTimeMillis()),
+                    appVersion = manifest.optString("appVersion", ""),
+                    checksumShort = actualChecksum.take(12).uppercase(),
+                    totalRecords = payload.totalRecordCount(),
+                    data = payload,
+                    isEncrypted = false,
+                    requiresNewPin = true
+                )
+            }
+            "TENPOS_ENCRYPTED_BACKUP" -> {
+                if (passphrase.isNullOrEmpty()) throw BackupNeedsPassphraseException()
+                decryptBackup(fileBytes, passphrase)
+            }
+            else -> throw IllegalArgumentException("Format file backup tidak dikenali.")
+        }
     }
 
     private fun deriveAesKey(passphrase: String, salt: ByteArray, iterations: Int = PBKDF2_ITERATIONS): SecretKeySpec {
@@ -388,6 +504,7 @@ object CryptoUtil {
             put("requirePinLoginOnLaunch", s.requirePinLoginOnLaunch)
             put("onboardingCompleted", s.onboardingCompleted)
             put("pinChangeRequired", s.pinChangeRequired)
+            put("accountMode", s.accountMode)
         })
         put("embedded_images", JSONObject().apply {
             d.embeddedImages.forEach { (path, base64) -> put(path, base64) }
@@ -563,7 +680,17 @@ object CryptoUtil {
             // Backup lama dibuat dari aplikasi yang sudah terpasang, jadi
             // onboarding dianggap selesai; PIN lama wajib diganti sekali.
             onboardingCompleted = s.optBoolean("onboardingCompleted", true),
-            pinChangeRequired = s.optBoolean("pinChangeRequired", true)
+            pinChangeRequired = s.optBoolean("pinChangeRequired", true),
+            // Backup lama belum punya accountMode: turunkan dari ada/tidaknya
+            // PIN Kasir agar mode solo/tim tetap masuk akal setelah restore.
+            accountMode = s.optString("accountMode").takeIf {
+                it == com.ihamzah.tenposlite.data.AccountModes.SOLO ||
+                    it == com.ihamzah.tenposlite.data.AccountModes.TIM
+            } ?: if (s.isNull("cashierPinHash") || s.optString("cashierPinHash").isBlank()) {
+                com.ihamzah.tenposlite.data.AccountModes.SOLO
+            } else {
+                com.ihamzah.tenposlite.data.AccountModes.TIM
+            }
         )
         val backupHistory = json.getJSONArray("backup_history").mapObj {
             BackupHistoryEntity(

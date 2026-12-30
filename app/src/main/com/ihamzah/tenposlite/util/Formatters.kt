@@ -64,8 +64,11 @@ object Formatters {
         return "INV-$datePart-$seqPart-$randPart"
     }
 
-    fun dayBounds(timeMillis: Long = System.currentTimeMillis()): Pair<Long, Long> {
-        val cal = Calendar.getInstance().apply {
+    fun dayBounds(
+        timeMillis: Long = System.currentTimeMillis(),
+        timeZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): Pair<Long, Long> {
+        val cal = Calendar.getInstance(timeZone).apply {
             timeInMillis = timeMillis
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -77,8 +80,9 @@ object Formatters {
         return start to cal.timeInMillis
     }
 
-    fun startOfDaysAgo(daysAgo: Int): Long {
+    fun startOfDaysAgo(daysAgo: Int, nowMillis: Long = System.currentTimeMillis()): Long {
         val cal = Calendar.getInstance().apply {
+            timeInMillis = nowMillis
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)

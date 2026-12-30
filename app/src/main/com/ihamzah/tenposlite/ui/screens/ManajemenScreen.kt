@@ -1,7 +1,5 @@
 package com.ihamzah.tenposlite.ui.screens
 
-import android.content.Context
-
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -83,6 +81,7 @@ fun ManajemenScreen(
     isPinEnabled: Boolean,
     isCryptoBusy: Boolean,
     restorePreview: Pair<DecryptedBackupPreview, String>?,
+    restoreNeedsPassphrase: Boolean = false,
     onSaveCategory: (String, Long) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit,
     onSaveProduct: (ProductEntity, Boolean) -> Unit,
@@ -95,16 +94,17 @@ fun ManajemenScreen(
     onRemoveStoreLogo: () -> Unit,
     onUpdateOwnerPin: (String) -> Boolean,
     onUpdateCashierPin: (String) -> Boolean,
+    onRemoveCashierPin: () -> Unit = {},
     onSetRequireLoginOnLaunch: (Boolean) -> Unit,
     onLockSession: () -> Unit,
     onConnectPrinter: (PairedPrinterDevice) -> Unit,
     onDisconnectPrinter: () -> Unit,
     onTestPrint: (StoreSettingsEntity) -> Unit,
-    onCreateBackup: (Uri, String, String) -> Unit,
-    onDecryptBackup: (Uri, String, String) -> Unit,
+    onCreateBackup: (Uri, String) -> Unit,
+    onPreviewBackup: (Uri, String?, String) -> Unit,
     onCancelRestorePreview: () -> Unit,
-    onConfirmRestore: (Context, String) -> Unit,
-    onDecryptSafetySnapshot: (Context, String) -> Unit = { _, _ -> },
+    onConfirmRestore: () -> Unit,
+    onPreviewSafetySnapshot: (String?) -> Unit = {},
     onVerifyPinForAction: (String) -> Boolean,
     onSavePromo: (PromoEntity) -> Unit,
     onTogglePromoActive: (PromoEntity) -> Unit,
@@ -262,7 +262,7 @@ fun ManajemenScreen(
                     ManajemenMenuRow(
                         icon = Icons.Rounded.Backup,
                         title = "Cadangkan & Pulihkan Data",
-                        subtitle = "File cadangan terkunci • ${data.backupHistory.size} riwayat",
+                        subtitle = "Simpan ke Drive tanpa kata sandi • ${data.backupHistory.size} riwayat",
                         testTag = "menu_backup_restore",
                         onClick = { showBackupSheet = true }
                     )
@@ -382,13 +382,14 @@ fun ManajemenScreen(
             backupHistory = data.backupHistory,
             isCryptoBusy = isCryptoBusy,
             restorePreview = restorePreview,
+            restoreNeedsPassphrase = restoreNeedsPassphrase,
             isPinEnabled = isPinEnabled,
             onDismiss = { showBackupSheet = false },
             onCreateBackup = onCreateBackup,
-            onDecryptBackup = onDecryptBackup,
+            onPreviewBackup = onPreviewBackup,
             onCancelPreview = onCancelRestorePreview,
             onConfirmRestore = onConfirmRestore,
-            onDecryptSafetySnapshot = onDecryptSafetySnapshot,
+            onPreviewSafetySnapshot = onPreviewSafetySnapshot,
             onVerifyPin = onVerifyPinForAction
         )
     }
@@ -403,6 +404,7 @@ fun ManajemenScreen(
             onRemoveStoreLogo = onRemoveStoreLogo,
             onUpdateOwnerPin = onUpdateOwnerPin,
             onUpdateCashierPin = onUpdateCashierPin,
+            onRemoveCashierPin = onRemoveCashierPin,
             onSetRequireLoginOnLaunch = onSetRequireLoginOnLaunch
         )
     }

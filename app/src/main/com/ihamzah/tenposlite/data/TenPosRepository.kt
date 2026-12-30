@@ -180,6 +180,16 @@ class TenPosRepository(private val dao: TenPosDao) {
         dao.upsertStoreSettings(settings)
     }
 
+    suspend fun getStoreSettings(): StoreSettingsEntity? = dao.getStoreSettings()
+
+    suspend fun updateOwnerPinLockout(attempts: Int, lockedUntilMs: Long) {
+        dao.updateOwnerPinLockout(attempts, lockedUntilMs)
+    }
+
+    suspend fun updateCashierPinLockout(attempts: Int, lockedUntilMs: Long) {
+        dao.updateCashierPinLockout(attempts, lockedUntilMs)
+    }
+
     suspend fun savePromo(promo: PromoEntity) {
         if (promo.id == 0L) {
             dao.insertPromo(promo.copy(createdAt = System.currentTimeMillis()))

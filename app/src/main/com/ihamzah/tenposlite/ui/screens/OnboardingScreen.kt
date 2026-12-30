@@ -27,11 +27,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.ihamzah.tenposlite.data.AccountModes
 import com.ihamzah.tenposlite.ui.theme.CanvasBg
 import com.ihamzah.tenposlite.ui.theme.ForestGreen
 import com.ihamzah.tenposlite.ui.theme.StatusError
@@ -39,7 +41,8 @@ import com.ihamzah.tenposlite.ui.theme.TextPrimary
 import com.ihamzah.tenposlite.ui.theme.TextSecondary
 import com.ihamzah.tenposlite.util.PinPolicy
 
-private fun String.onlyPinDigits(): String = filter { it.isDigit() }.take(PinPolicy.PIN_LENGTH)
+private fun String.onlyPinDigits(): String =
+    filter { it.isDigit() }.take(PinPolicy.PIN_MAX_LENGTH)
 
 @Composable
 private fun PinField(
@@ -55,15 +58,14 @@ private fun PinField(
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         singleLine = true,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(testTag)
+        modifier = Modifier.fillMaxWidth().testTag(testTag)
     )
 }
 
 /**
- * Pengaturan awal instalasi baru. Tidak ada PIN bawaan dan tidak ada data
- * contoh yang terpasang otomatis.
+ * Pengaturan awal instalasi baru. Pertama ditanya usaha dijalankan sendiri
+ * atau ada kasir: mode solo hanya nama usaha + PIN pemilik, mode tim
+ * menambah PIN Kasir. Tidak ada PIN bawaan.
  */
 @Composable
 fun OnboardingScreen(
@@ -72,18 +74,19 @@ fun OnboardingScreen(
         storeAddress: String,
         storePhone: String,
         ownerPin: String,
-        cashierPin: String,
+        cashierPin: String?,
         useSampleData: Boolean
     ) -> Boolean
 ) {
+    var accountMode by remember { mutableStateOf(AccountModes.SOLO) }
     var storeName by remember { mutableStateOf("") }
-    var storeAddress by remember { mutableStateOf("") }
-    var storePhone by remember { mutableStateOf("") }
     var ownerPin by remember { mutableStateOf("") }
     var ownerPinConfirm by remember { mutableStateOf("") }
     var cashierPin by remember { mutableStateOf("") }
+    var cashierPinConfirm by remember { mutableStateOf("") }
     var useSampleData by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val isTeam = accountMode == AccountModes.TIM
 
     Column(
         modifier = Modifier
@@ -101,12 +104,36 @@ fun OnboardingScreen(
             color = TextPrimary
         )
         Text(
-            text = "Isi pengaturan awal usaha Anda. PIN dibuat oleh Anda sendiri, " +
-                "tidak ada PIN bawaan. Rekening dan QRIS bisa diisi nanti di Pengaturan.",
+            text = "Usaha ini dijalankan siapa? PIN dibuat oleh Anda sendiri, " +
+                "tidak ada PIN bawaan. Alamat, telepon, rekening, dan QRIS " +
+                "bisa diisi nanti di Pengaturan.",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary
         )
-
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = !isTeam,
+                onClick = { accountMode = AccountModes.SOLO },
+                label = { Text("Saya sendiri") },
+                modifier = Modifier.weight(1f).height(48.dp).testTag("onboarding_mode_solo")
+            )
+            FilterChip(
+                selected = isTeam,
+                onClick = { accountMode = AccountModes.TIM },
+                label = { Text("Ada kasir/karyawan") },
+                modifier = Modifier.weight(1f).height(48.dp).testTag("onboarding_mode_tim")
+            )
+        }
+        Text(
+            text = if (isTeam) {
+                "Owner dan Kasir punya PIN sendiri-sendiri. Kasir bisa transaksi, " +
+                    "menu Owner tetap terkunci PIN Owner."
+            } else {
+                "Cukup satu PIN pemilik. PIN Kasir bisa ditambah kapan saja di Pengaturan."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
         OutlinedTextField(
             value = storeName,
             onValueChange = { storeName = it },
@@ -114,33 +141,28 @@ fun OnboardingScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("onboarding_store_name")
         )
-        OutlinedTextField(
-            value = storeAddress,
-            onValueChange = { storeAddress = it },
-            label = { Text("Alamat usaha (opsional)") },
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
-            value = storePhone,
-            onValueChange = { storePhone = it },
-            label = { Text("Nomor telepon/WhatsApp (opsional)") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth()
-        )
-
         Spacer(Modifier.height(4.dp))
-        Text("Buat PIN Owner (6 digit)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        Text(
+            if (isTeam) "Buat PIN Owner (4-6 digit)" else "Buat PIN Anda (4-6 digit)",
+            style = MaterialTheme.typography.titleSmall,
+            color = TextPrimary
+        )
         PinField(ownerPin, { ownerPin = it }, "PIN Owner", "onboarding_owner_pin")
         PinField(ownerPinConfirm, { ownerPinConfirm = it }, "Ulangi PIN Owner", "onboarding_owner_pin_confirm")
-        Text("Buat PIN Kasir (6 digit, berbeda dari PIN Owner)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-        PinField(cashierPin, { cashierPin = it }, "PIN Kasir", "onboarding_cashier_pin")
+        if (isTeam) {
+            Text(
+                "Buat PIN Kasir (4-6 digit, berbeda dari PIN Owner)",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary
+            )
+            PinField(cashierPin, { cashierPin = it }, "PIN Kasir", "onboarding_cashier_pin")
+            PinField(cashierPinConfirm, { cashierPinConfirm = it }, "Ulangi PIN Kasir", "onboarding_cashier_pin_confirm")
+        }
         Text(
-            text = "Hindari PIN yang mudah ditebak, misalnya angka sama semua atau berurutan.",
+            text = "PIN bebas, boleh angka yang mudah Anda ingat. Jangan bagikan ke orang lain.",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
-
         Spacer(Modifier.height(4.dp))
         Text("Mulai dengan data apa?", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -166,23 +188,24 @@ fun OnboardingScreen(
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
-
         error?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = StatusError)
         }
-
         Button(
             onClick = {
                 error = when {
                     storeName.isBlank() -> "Nama usaha wajib diisi."
                     ownerPin != ownerPinConfirm -> "PIN Owner dan ulangannya tidak sama."
-                    else -> PinPolicy.validatePinPair(ownerPin, cashierPin)
+                    isTeam && cashierPin != cashierPinConfirm ->
+                        "PIN Kasir dan ulangannya tidak sama."
+                    isTeam -> PinPolicy.validatePinPair(ownerPin, cashierPin)
+                    else -> PinPolicy.validateNewPin(ownerPin, "PIN Owner")
                 }
                 if (error == null) {
-                    onComplete(storeName, storeAddress, storePhone, ownerPin, cashierPin, useSampleData)
+                    onComplete(storeName, "", "", ownerPin, if (isTeam) cashierPin else null, useSampleData)
                 }
             },
-            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen),
+            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = Color.White),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("onboarding_submit")
         ) {
@@ -192,20 +215,25 @@ fun OnboardingScreen(
 }
 
 /**
- * Layar ganti PIN wajib untuk instalasi lama setelah upgrade.
- * Versi lama memakai PIN bawaan bersama, jadi PIN Owner dan Kasir harus
- * diganti sekali sebelum dashboard dibuka.
+ * Layar buat/ganti PIN wajib: instalasi lama setelah upgrade atau setelah
+ * restore backup polos yang tidak membawa PIN. Mode solo hanya PIN Owner.
  */
 @Composable
 fun RequiredPinChangeScreen(
-    isOwner: Boolean,
-    onComplete: (ownerPin: String, cashierPin: String) -> Boolean,
-    onLogout: () -> Unit
+    accountMode: String,
+    isOwner: Boolean = true,
+    title: String = "Ganti PIN Anda",
+    subtitle: String = "Versi lama memakai PIN bawaan yang sama untuk semua pengguna. " +
+        "Buat PIN baru Anda sendiri sebelum melanjutkan. Data usaha Anda tidak berubah.",
+    onComplete: (ownerPin: String, cashierPin: String?) -> Boolean,
+    onLogout: (() -> Unit)?
 ) {
     var ownerPin by remember { mutableStateOf("") }
     var ownerPinConfirm by remember { mutableStateOf("") }
     var cashierPin by remember { mutableStateOf("") }
+    var cashierPinConfirm by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val isTeam = accountMode == AccountModes.TIM
 
     Column(
         modifier = Modifier
@@ -218,38 +246,41 @@ fun RequiredPinChangeScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = "Ganti PIN Anda",
+            text = title,
             style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
             color = TextPrimary
         )
         if (!isOwner) {
             Text(
                 text = "Demi keamanan, PIN harus diganti oleh Owner terlebih dahulu. " +
-                    "Keluar lalu masuk sebagai Owner untuk mengganti PIN Owner dan PIN Kasir.",
+                    "Keluar lalu masuk sebagai Owner untuk mengganti PIN.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
-            OutlinedButton(
-                onClick = onLogout,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(52.dp)
-            ) {
-                Text("Keluar dan Masuk sebagai Owner")
+            if (onLogout != null) {
+                OutlinedButton(
+                    onClick = onLogout,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                ) {
+                    Text("Keluar dan Masuk sebagai Owner")
+                }
             }
             return@Column
         }
-        Text(
-            text = "Versi lama memakai PIN bawaan yang sama untuk semua pengguna. " +
-                "Buat PIN Owner dan PIN Kasir baru Anda sendiri sebelum melanjutkan. " +
-                "Data usaha Anda tidak berubah.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary
-        )
-        PinField(ownerPin, { ownerPin = it }, "PIN Owner baru (6 digit)", "required_owner_pin")
+        Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+        PinField(ownerPin, { ownerPin = it }, "PIN Owner baru (4-6 digit)", "required_owner_pin")
         PinField(ownerPinConfirm, { ownerPinConfirm = it }, "Ulangi PIN Owner baru", "required_owner_pin_confirm")
-        PinField(cashierPin, { cashierPin = it }, "PIN Kasir baru (6 digit)", "required_cashier_pin")
+        if (isTeam) {
+            PinField(cashierPin, { cashierPin = it }, "PIN Kasir baru (4-6 digit)", "required_cashier_pin")
+            PinField(cashierPinConfirm, { cashierPinConfirm = it }, "Ulangi PIN Kasir baru", "required_cashier_pin_confirm")
+        }
         Text(
-            text = "PIN Owner dan Kasir harus berbeda dan tidak mudah ditebak.",
+            text = if (isTeam) {
+                "PIN bebas, boleh mudah diingat, tetapi PIN Owner dan Kasir harus berbeda."
+            } else {
+                "PIN bebas, boleh angka yang mudah Anda ingat."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
@@ -258,27 +289,31 @@ fun RequiredPinChangeScreen(
         }
         Button(
             onClick = {
-                error = if (ownerPin != ownerPinConfirm) {
-                    "PIN Owner dan ulangannya tidak sama."
-                } else {
-                    PinPolicy.validatePinPair(ownerPin, cashierPin)
+                error = when {
+                    ownerPin != ownerPinConfirm -> "PIN Owner dan ulangannya tidak sama."
+                    isTeam && cashierPin != cashierPinConfirm ->
+                        "PIN Kasir dan ulangannya tidak sama."
+                    isTeam -> PinPolicy.validatePinPair(ownerPin, cashierPin)
+                    else -> PinPolicy.validateNewPin(ownerPin, "PIN Owner")
                 }
                 if (error == null) {
-                    onComplete(ownerPin, cashierPin)
+                    onComplete(ownerPin, if (isTeam) cashierPin else null)
                 }
             },
-            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen),
+            colors = ButtonDefaults.buttonColors(containerColor = ForestGreen, contentColor = Color.White),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("required_pin_submit")
         ) {
-            Text("Ganti PIN dan Lanjutkan", fontWeight = FontWeight.Bold)
+            Text("Simpan PIN dan Lanjutkan", fontWeight = FontWeight.Bold)
         }
-        OutlinedButton(
-            onClick = onLogout,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) {
-            Text("Keluar")
+        if (onLogout != null) {
+            OutlinedButton(
+                onClick = onLogout,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth().height(52.dp)
+            ) {
+                Text("Keluar")
+            }
         }
     }
 }

@@ -68,6 +68,11 @@ object SaleStatuses {
     const val VOID = "VOID"
 }
 
+object AccountModes {
+    const val SOLO = "SOLO"
+    const val TIM = "TIM"
+}
+
 object UserRoles {
     const val OWNER = "OWNER"
     const val KASIR = "KASIR"
@@ -414,7 +419,13 @@ data class StoreSettingsEntity(
     @ColumnInfo(defaultValue = "0")
     val cashierPinFailedAttempts: Int = 0,
     @ColumnInfo(defaultValue = "0")
-    val cashierPinLockedUntilMs: Long = 0L
+    val cashierPinLockedUntilMs: Long = 0L,
+    // SOLO = dijalankan 1 orang (tanpa PIN Kasir), TIM = ada Owner + Kasir.
+    // Default entity SOLO untuk instalasi baru; kolom DB default 'TIM' agar
+    // instalasi lama yang sudah punya PIN Kasir tetap mode tim (migrasi 8->9
+    // menurunkan ke SOLO bila PIN Kasir kosong).
+    @ColumnInfo(defaultValue = "'TIM'")
+    val accountMode: String = AccountModes.SOLO
 )
 
 @Entity(

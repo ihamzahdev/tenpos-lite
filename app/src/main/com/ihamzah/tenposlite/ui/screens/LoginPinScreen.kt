@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ihamzah.tenposlite.data.AccountModes
 import com.ihamzah.tenposlite.data.UserRoles
 import com.ihamzah.tenposlite.ui.components.TentaLogoMark
 import com.ihamzah.tenposlite.ui.theme.AccentOrange
@@ -81,15 +82,20 @@ import com.ihamzah.tenposlite.ui.theme.TextSecondary
 @Composable
 fun LoginPinScreen(
     storeName: String,
+    accountMode: String = AccountModes.TIM,
     onLoginOwner: (String) -> Boolean,
     onLoginKasir: (String) -> Boolean,
     pinError: String? = null
 ) {
-    var selectedRole by remember { mutableStateOf<String?>(null) }
+    val isSolo = accountMode == AccountModes.SOLO
+    // Mode solo langsung ke PIN pemilik, tanpa pilihan peran.
+    var selectedRole by remember(accountMode) {
+        mutableStateOf<String?>(if (isSolo) UserRoles.OWNER else null)
+    }
     var pinInput by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    if (selectedRole != null) {
+    if (selectedRole != null && !isSolo) {
         BackHandler {
             selectedRole = null
             pinInput = ""
@@ -137,7 +143,7 @@ fun LoginPinScreen(
                 textAlign = TextAlign.Center
             )
             Text(
-                text = if (selectedRole == null) "Pilih akun untuk mulai shift"
+                text = if (isSolo) "Masukkan PIN Anda" else if (selectedRole == null) "Pilih akun untuk mulai shift"
                 else "Masukkan PIN ${UserRoles.label(selectedRole)}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
@@ -184,7 +190,7 @@ fun LoginPinScreen(
 
                 Spacer(Modifier.height(20.dp))
                 Text(
-                    text = "Masukkan 6 digit PIN Anda untuk mulai menggunakan TenPOS Lite.",
+                    text = "Masukkan PIN Anda (4-6 digit) untuk mulai menggunakan TenPOS Lite.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
@@ -211,22 +217,26 @@ fun LoginPinScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            IconButton(
-                                onClick = {
-                                    selectedRole = null
-                                    pinInput = ""
-                                    errorMessage = null
-                                },
-                                modifier = Modifier.testTag("login_back_to_roles_button")
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali", tint = TextPrimary)
+                            if (isSolo) {
+                                Spacer(Modifier.size(48.dp))
+                            } else {
+                                IconButton(
+                                    onClick = {
+                                        selectedRole = null
+                                        pinInput = ""
+                                        errorMessage = null
+                                    },
+                                    modifier = Modifier.testTag("login_back_to_roles_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali", tint = TextPrimary)
+                                }
                             }
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = accentBg
                             ) {
                                 Text(
-                                    text = if (isOwner) "Akun Owner" else "Akun Kasir",
+                                    text = if (isSolo) "Pemilik" else if (isOwner) "Akun Owner" else "Akun Kasir",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                     color = accentColor,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
@@ -282,7 +292,7 @@ fun LoginPinScreen(
                             }
                         } else {
                             Text(
-                                text = "Masukkan 6 digit PIN Anda",
+                                text = "Masukkan PIN Anda (4-6 digit), lalu tekan Masuk",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -515,7 +525,7 @@ fun OwnerPinPromptDialog(
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Masukkan PIN Owner (6 digit) untuk membuka tab $targetFeatureLabel.",
+                    text = "Masukkan PIN Owner (4-6 digit) untuk membuka tab $targetFeatureLabel.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -523,7 +533,7 @@ fun OwnerPinPromptDialog(
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) { pin = it; error = null } },
-                    label = { Text("PIN Owner (6 digit)") },
+                    label = { Text("PIN Owner (4-6 digit)") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
@@ -566,7 +576,7 @@ fun OwnerPinPromptDialog(
 
 /**
  * Dialog "Izin Owner Diperlukan" saat Kasir mencoba melakukan VOID transaksi.
- * Mewajibkan PIN Owner (6 digit) dan Alasan Pembatalan.
+ * Mewajibkan PIN Owner (4-6 digit) dan Alasan Pembatalan.
  */
 @Composable
 fun OwnerVoidApprovalDialog(
@@ -608,7 +618,7 @@ fun OwnerVoidApprovalDialog(
                 OutlinedTextField(
                     value = ownerPin,
                     onValueChange = { if (it.length <= 6 && it.all(Char::isDigit)) { ownerPin = it; pinError = null } },
-                    label = { Text("PIN Owner (6 digit)") },
+                    label = { Text("PIN Owner (4-6 digit)") },
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,

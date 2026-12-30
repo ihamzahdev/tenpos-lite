@@ -14,7 +14,7 @@ object BackupValidator {
     const val MAX_EMBEDDED_IMAGE_BASE64_CHARS = 6_000_000 // sekitar 4,5 MB per gambar
     const val MAX_EMBEDDED_IMAGES_TOTAL_CHARS = 48_000_000 // sekitar 36 MB total
 
-    fun validate(data: BackupPayloadData) {
+    fun validate(data: BackupPayloadData, requirePins: Boolean = true) {
         val counts = listOf(
             data.categories.size, data.products.size, data.sales.size, data.saleItems.size,
             data.stockMovements.size, data.expenseCategories.size, data.expenses.size,
@@ -105,13 +105,23 @@ object BackupValidator {
         check(productIds.isNotEmpty() || data.products.isEmpty())
 
         val s = data.storeSettings
+        require(
+            s.accountMode == com.ihamzah.tenposlite.data.AccountModes.SOLO ||
+                s.accountMode == com.ihamzah.tenposlite.data.AccountModes.TIM
+        ) { "Mode akun di file cadangan tidak valid." }
+        if (!requirePins) {
+            // Backup polos memang tanpa PIN; PIN baru dibuat setelah restore.
+            return
+        }
         val ownerHash = s.ownerPinHash?.takeIf { it.isNotBlank() } ?: s.pinHash?.takeIf { it.isNotBlank() }
         val ownerSalt = s.ownerPinSalt?.takeIf { it.isNotBlank() } ?: s.pinSalt?.takeIf { it.isNotBlank() }
         require(!ownerHash.isNullOrBlank() && !ownerSalt.isNullOrBlank()) {
             "File cadangan tidak memiliki PIN Owner, pemulihan dibatalkan agar aplikasi tidak terkunci."
         }
-        require(!s.cashierPinHash.isNullOrBlank() && !s.cashierPinSalt.isNullOrBlank()) {
-            "File cadangan tidak memiliki PIN Kasir, pemulihan dibatalkan agar aplikasi tidak terkunci."
+        if (s.accountMode == com.ihamzah.tenposlite.data.AccountModes.TIM) {
+            require(!s.cashierPinHash.isNullOrBlank() && !s.cashierPinSalt.isNullOrBlank()) {
+                "File cadangan tidak memiliki PIN Kasir, pemulihan dibatalkan agar aplikasi tidak terkunci."
+            }
         }
     }
 }
