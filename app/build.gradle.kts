@@ -122,6 +122,9 @@ gradle.buildFinished {
   if (failure != null) {
     val detail = generateSequence(failure as Throwable?) { it.cause }
       .joinToString("\n--- cause ---\n") { it.toString() }
-    println("::error title=Gradle failure::" + detail.replace("\n", "%0A").take(12000))
+    val testReports = fileTree("build/test-results") { include("**/*.xml") }
+      .files.sorted().joinToString("\n") { it.readText() }
+    val combined = detail + "\n=== TEST XML ===\n" + testReports
+    println("::error title=Gradle failure::" + combined.replace("\n", "%0A").take(30000))
   }
 }
