@@ -11,9 +11,9 @@ android {
   defaultConfig {
     applicationId = "com.ihamzah.tenposlite"
     minSdk = 29 // Android 10, target HP lama RAM 2 GB
-    targetSdk = 37
-    versionCode = 3
-    versionName = "1.1.1"
+    targetSdk = 35 // Lebih konservatif untuk Android 10-14; compileSdk tetap 37 untuk library
+    versionCode = 5
+    versionName = "1.1.3"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -63,6 +63,16 @@ android {
     compose = true
     buildConfig = true
   }
+  // Source Kotlin proyek ini berada di app/src/main/com/..., app/src/test/com/...,
+  // dan app/src/androidTest/com/... (bukan folder java/ atau kotlin/ bawaan AGP).
+  // Tanpa pendaftaran eksplisit ini AGP build hijau tetapi tidak mengompilasi
+  // kelas aplikasi ke DEX, sehingga MainActivity ClassNotFoundException saat dibuka.
+  // Root srcDir adalah folder induk paket "com" agar package tetap cocok.
+  sourceSets {
+    getByName("main") { java.setSrcDirs(listOf("src/main")) }
+    getByName("test") { java.setSrcDirs(listOf("src/test")) }
+    getByName("androidTest") { java.setSrcDirs(listOf("src/androidTest")) }
+  }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
     includeInApk = false
@@ -78,7 +88,6 @@ dependencies {
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
-  debugImplementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -101,7 +110,5 @@ dependencies {
   androidTestImplementation(libs.androidx.espresso.core)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
-  debugImplementation(libs.androidx.compose.ui.test.manifest)
-  debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
 }

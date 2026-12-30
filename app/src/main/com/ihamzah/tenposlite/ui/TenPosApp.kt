@@ -71,6 +71,7 @@ import com.ihamzah.tenposlite.ui.screens.RequiredPinChangeScreen
 import com.ihamzah.tenposlite.ui.screens.OwnerPinPromptDialog
 import com.ihamzah.tenposlite.ui.screens.ReceiptSuccessDialog
 import com.ihamzah.tenposlite.ui.screens.RingkasanScreen
+import com.ihamzah.tenposlite.ui.screens.StartupDiagnosticScreen
 import com.ihamzah.tenposlite.ui.theme.AccentOrange
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeSoft
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeText
@@ -107,6 +108,18 @@ fun TenPosApp(viewModel: TenPosViewModel) {
     val isAuthReady by viewModel.isAuthReady.collectAsStateWithLifecycle()
     val currentUserRole by viewModel.currentUserRole.collectAsStateWithLifecycle()
     val lastPinError by viewModel.lastPinError.collectAsStateWithLifecycle()
+    val startupError by viewModel.startupError.collectAsStateWithLifecycle()
+
+    val currentStartupError = startupError
+    if (currentStartupError != null) {
+        StartupDiagnosticScreen(
+            title = "Aplikasi belum bisa dibuka",
+            detail = currentStartupError,
+            primaryLabel = "Coba lagi",
+            onPrimary = viewModel::retryStartup
+        )
+        return
+    }
 
     val currentSettings = settings
     if (currentSettings == null || !isAuthReady) {

@@ -4,12 +4,12 @@
 
 Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yang berjalan secara lokal, tanpa server Tenta Core untuk transaksi sehari-hari.
 
-> **Status: Release Candidate (source).** CI hijau untuk build debug, tetapi uji HP fisik pertama (Samsung A04, Android 14) crash saat aplikasi dibuka pada instal bersih; perbaikan ringan untuk HP lama sedang diuji. Jangan sebut versi ini stabil sebelum uji HP fisik dan kasir lulus.
+> **Status: Release Candidate (source).** CI hijau untuk build debug, tetapi uji HP fisik Samsung A04 Android 14 tetap crash saat aplikasi dibuka pada instal bersih, termasuk setelah perbaikan ringan 1.1.1. Akar crash ditemukan dari log perangkat: `ClassNotFoundException` untuk `MainActivity` karena source Kotlin di `app/src/main/com/...` tidak terdaftar sebagai source set AGP, sehingga kelas aplikasi tidak masuk DEX meski CI hijau. Versi 1.1.3 mendaftarkan source set itu secara eksplisit dan menggabungkan build diagnostik startup; belum terbukti sembuh sebelum artifact-nya diuji ulang di A04. Jangan sebut versi ini stabil sebelum uji HP fisik dan kasir lulus.
 
 ## Persyaratan perangkat
 
 - **Android 10 atau lebih baru**, ditargetkan tetap ringan untuk HP lama **RAM 2 GB**.
-- Transaksi kasir berjalan offline. OCR nota memakai model ML Kit unbundled dari Google Play Services: model perlu diunduh sekali saat pertama memakai OCR (butuh internet), sesudah itu pemindaian berjalan di perangkat. Input manual tetap bisa dipakai bila model belum terunduh.
+- Transaksi kasir berjalan offline. OCR nota memakai model ML Kit unbundled dari Google Play Services: model diminta saat pertama memakai OCR dan perlu diunduh sekali (butuh internet), sesudah itu pemindaian berjalan di perangkat. Input manual tetap bisa dipakai bila model belum terunduh.
 
 ## Fitur utama
 

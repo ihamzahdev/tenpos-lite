@@ -44,13 +44,17 @@ import com.ihamzah.tenposlite.util.PinAttemptLimiter
 import com.ihamzah.tenposlite.util.PinPolicy
 import com.ihamzah.tenposlite.util.PrintExportUtil
 import com.ihamzah.tenposlite.util.ReceiptParser
+import com.ihamzah.tenposlite.util.StartupDiagnostics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -428,27 +432,61 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     // --- Bluetooth Thermal Printer State ---
     val printerState: StateFlow<BluetoothConnectionState> = BluetoothPrinterManager.connectionState
 
+    private val _startupError = MutableStateFlow<String?>(null)
+    val startupError: StateFlow<String?> = _startupError.asStateFlow()
+    private var startupJob: Job? = null
+
     init {
-        viewModelScope.launch {
-            repo.ensureSeeded()
-            var initialized = false
-            repo.storeSettings.collect { settings ->
-                if (!initialized && settings != null) {
-                    initialized = true
-                    val needsOnboarding = !settings.onboardingCompleted ||
-                        (settings.ownerPinHash.isNullOrBlank() && settings.pinHash.isNullOrBlank())
-                    if (needsOnboarding) {
-                        _currentUserRole.value = null
-                        _isPinUnlocked.value = false
-                    } else if (!settings.requirePinLoginOnLaunch) {
-                        _currentUserRole.value = UserRoles.OWNER
-                        _isPinUnlocked.value = true
-                    } else {
-                        _currentUserRole.value = null
-                        _isPinUnlocked.value = false
+        startStartup()
+    }
+
+    fun retryStartup() {
+        startStartup()
+    }
+
+    private fun startStartup() {
+        startupJob?.cancel()
+        _startupError.value = null
+        _isAuthReady.value = false
+        startupJob = viewModelScope.launch {
+            try {
+                StartupDiagnostics.checkpoint("seed_start")
+                repo.ensureSeeded()
+                StartupDiagnostics.checkpoint("seed_done")
+                var initialized = false
+                repo.storeSettings
+                    .catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        StartupDiagnostics.checkpoint("settings_failed")
+                        _startupError.value = StartupDiagnostics.recordStartupError(throwable)
                     }
-                    _isAuthReady.value = true
-                }
+                    .collect { settings ->
+                        if (!initialized && settings != null) {
+                            initialized = true
+                            StartupDiagnostics.checkpoint("settings_loaded")
+                            val needsOnboarding = !settings.onboardingCompleted ||
+                                (settings.ownerPinHash.isNullOrBlank() && settings.pinHash.isNullOrBlank())
+                            if (needsOnboarding) {
+                                _currentUserRole.value = null
+                                _isPinUnlocked.value = false
+                                StartupDiagnostics.checkpoint("onboarding_ready")
+                            } else if (!settings.requirePinLoginOnLaunch) {
+                                _currentUserRole.value = UserRoles.OWNER
+                                _isPinUnlocked.value = true
+                                StartupDiagnostics.checkpoint("main_ready")
+                            } else {
+                                _currentUserRole.value = null
+                                _isPinUnlocked.value = false
+                                StartupDiagnostics.checkpoint("login_ready")
+                            }
+                            _isAuthReady.value = true
+                        }
+                    }
+            } catch (throwable: CancellationException) {
+                throw throwable
+            } catch (throwable: Throwable) {
+                StartupDiagnostics.checkpoint("seed_failed")
+                _startupError.value = StartupDiagnostics.recordStartupError(throwable)
             }
         }
     }

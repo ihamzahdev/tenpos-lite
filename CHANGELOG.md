@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.1.3 (belum dirilis)
+- Akar crash startup ditemukan dari log Samsung A04: `ClassNotFoundException: com.ihamzah.tenposlite.MainActivity`. Source Kotlin berada di `app/src/main/com/...` dan test di `app/src/test/com/...`, bukan folder `java/`/`kotlin/` bawaan AGP, sehingga build/CI hijau tanpa mengompilasi kelas aplikasi ke DEX.
+- `app/build.gradle.kts` kini mendaftarkan source set main/test/androidTest secara eksplisit ke root paket yang ada, dan ada test penjaga yang memastikan `MainActivity` serta kelas inti benar-benar ada di classpath. Layout folder nonstandar dipertahankan agar perbaikan satu commit bersih; pemindahan ke `java/com/...` bisa menyusul terpisah.
+- Build diagnostik startup 1.1.2 digabungkan ke versi ini. `versionCode` naik ke 5.
+- Belum terbukti sembuh di A04 sampai artifact 1.1.3 diuji ulang di perangkat tersebut.
+
+## 1.1.2 (belum dirilis, digabungkan ke 1.1.3)
+- APK 1.1.1 tetap crash di Samsung A04 Android 14, jadi logo besar bukan penyebab tunggal.
+- Startup dibuat bertahap: frame ringan tampil sebelum database/ViewModel, error seed/pengaturan ditampilkan sebagai layar diagnostik dengan tombol coba lagi, salin, dan bagikan detail.
+- Crash terakhir dan tahap startup terakhir disimpan lokal tanpa PIN/data usaha, lalu ditampilkan pada pembukaan berikutnya sebelum aplikasi dicoba lagi.
+- `targetSdk` diturunkan ke 35 untuk perilaku yang lebih konservatif di Android 10-14, meta-data OCR saat startup dihapus, dan tooling Compose debug tidak lagi ikut APK debug. `versionCode` naik ke 4.
+- Build ini belum terbukti memperbaiki crash A04 sampai artifact barunya diuji ulang di perangkat tersebut.
+
 ## 1.1.1 (belum dirilis)
 - Target perangkat ringan: minimum Android 10, dioptimalkan untuk HP lama RAM 2 GB. `versionCode` naik ke 3.
 - Logo splash/login diganti vector ringan; PNG 2048x2048 (3,3 MB) dihapus karena berisiko membengkak saat di-decode di HP RAM kecil (tersangka crash startup di Samsung A04 Android 14, belum terbukti tanpa stack trace).
