@@ -114,3 +114,14 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   "ksp"(libs.androidx.room.compiler)
 }
+
+// Diagnostik sementara: tampilkan penyebab gagal build sebagai annotation CI
+// karena log job tidak bisa dibaca dari luar. Hapus setelah CI hijau.
+gradle.buildFinished {
+  val failure = failure
+  if (failure != null) {
+    val detail = generateSequence(failure as Throwable?) { it.cause }
+      .joinToString("\n--- cause ---\n") { it.toString() }
+    println("::error title=Gradle failure::" + detail.replace("\n", "%0A").take(12000))
+  }
+}
