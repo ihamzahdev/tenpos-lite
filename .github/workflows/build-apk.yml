@@ -1,4 +1,4 @@
-name: Build TenPOS Lite APK
+name: CI TenPOS Lite
 on:
   workflow_dispatch:
   push:
@@ -42,11 +42,12 @@ jobs:
           echo "Using sdkmanager: $SDKMANAGER"
           "$SDKMANAGER" --version
           (yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null) || true
+          # compileSdk 37.0 memakai package platform dengan nomor minor.
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install \
-            'platform-tools' 'platforms;android-37' 'build-tools;37.0.0'
+            'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Unit tests
         run: bash ./gradlew :app:testDebugUnitTest --stacktrace
-      - name: Debug APK (uji coba, tidak untuk distribusi final)
+      - name: Debug APK (uji internal, bukan untuk distribusi)
         run: bash ./gradlew :app:assembleDebug --stacktrace
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -54,31 +55,3 @@ jobs:
           name: TenPOS-Lite-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - name: Decode signing key
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          KEYSTORE_B64: ${{ secrets.TENPOS_KEYSTORE_BASE64 }}
-        run: |
-          if [ -z "$KEYSTORE_B64" ]; then echo 'Release signing secrets belum dikonfigurasi'; exit 0; fi
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/tenpos-release.jks"
-      - name: Build signed release APK
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          KEYSTORE_B64: ${{ secrets.TENPOS_KEYSTORE_BASE64 }}
-          KEYSTORE_PATH: ${{ runner.temp }}/tenpos-release.jks
-          STORE_PASSWORD: ${{ secrets.TENPOS_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.TENPOS_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.TENPOS_KEY_PASSWORD }}
-        run: |
-          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-            echo 'Signed release dilewati: GitHub Secrets belum lengkap'; exit 0
-          fi
-          bash ./gradlew :app:assembleRelease --stacktrace
-          test -s app/build/outputs/apk/release/app-release.apk
-      - name: Upload signed release APK
-        if: github.event_name == 'workflow_dispatch'
-        uses: actions/upload-artifact@v4
-        with:
-          name: TenPOS-Lite-release-signed
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: ignore
