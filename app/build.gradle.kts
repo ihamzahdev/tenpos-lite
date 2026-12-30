@@ -122,8 +122,13 @@ gradle.buildFinished {
   if (failure != null) {
     val detail = generateSequence(failure as Throwable?) { it.cause }
       .joinToString("\n--- cause ---\n") { it.toString() }
+    val failureRegex = Regex("<testcase name=\"([^\"]+)\" classname=\"([^\"]+)\"[\\s\\S]*?<failure message=\"([^\"]+)\"")
     val testReports = fileTree("build/test-results") { include("**/*.xml") }
-      .files.sorted().joinToString("\n") { it.readText() }
+      .files.sorted().flatMap { file ->
+        failureRegex.findAll(file.readText()).map { m ->
+          m.groupValues[2] + "." + m.groupValues[1] + " :: " + m.groupValues[3]
+        }.toList()
+      }.joinToString("\n")
     val combined = detail + "\n=== TEST XML ===\n" + testReports
     println("::error title=Gradle failure::" + combined.replace("\n", "%0A").take(30000))
   }
