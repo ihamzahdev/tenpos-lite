@@ -5,10 +5,11 @@
     <!-- Network state check for offline-safe ad banner visibility -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Bluetooth permissions for thermal ESC/POS printers -->
+    <!-- Bluetooth printer: Android 8-11 memakai BLUETOOTH/BLUETOOTH_ADMIN (install-time, maxSdk 30);
+         Android 12+ memakai BLUETOOTH_CONNECT/BLUETOOTH_SCAN runtime. -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:targetApi="s" />
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation"

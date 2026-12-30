@@ -4,6 +4,7 @@
 - Akar crash startup ditemukan dari log Samsung A04: `ClassNotFoundException: com.ihamzah.tenposlite.MainActivity`. Source Kotlin berada di `app/src/main/com/...` dan test di `app/src/test/com/...`, bukan folder `java/`/`kotlin/` bawaan AGP, sehingga build/CI hijau tanpa mengompilasi kelas aplikasi ke DEX.
 - `app/build.gradle.kts` kini mendaftarkan source set main/test/androidTest secara eksplisit ke root paket yang ada, dan ada test penjaga yang memastikan `MainActivity` serta kelas inti benar-benar ada di classpath. Layout folder nonstandar dipertahankan agar perbaikan satu commit bersih; pemindahan ke `java/com/...` bisa menyusul terpisah.
 - Build diagnostik startup 1.1.2 digabungkan ke versi ini. `versionCode` naik ke 5.
+- Minimum diturunkan ke **Android 8.0 (minSdk 26)**, tetap ditargetkan ringan untuk RAM 2 GB. Izin Bluetooth disesuaikan: Android 8-11 memakai `BLUETOOTH`/`BLUETOOTH_ADMIN` install-time, Android 12+ memakai `BLUETOOTH_CONNECT`/`BLUETOOTH_SCAN` runtime; test startup Robolectric kini SDK 26 dan 34. Dukungan Android 8 belum terbukti di HP fisik.
 - Belum terbukti sembuh di A04 sampai artifact 1.1.3 diuji ulang di perangkat tersebut.
 
 ## 1.1.2 (belum dirilis, digabungkan ke 1.1.3)

@@ -8,7 +8,7 @@ Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yan
 
 ## Persyaratan perangkat
 
-- **Android 10 atau lebih baru**, ditargetkan tetap ringan untuk HP lama **RAM 2 GB**.
+- **Android 8.0 atau lebih baru**, ditargetkan tetap ringan untuk HP lama **RAM 2 GB**.
 - Transaksi kasir berjalan offline. OCR nota memakai model ML Kit unbundled dari Google Play Services: model diminta saat pertama memakai OCR dan perlu diunduh sekali (butuh internet), sesudah itu pemindaian berjalan di perangkat. Input manual tetap bisa dipakai bila model belum terunduh.
 
 ## Fitur utama

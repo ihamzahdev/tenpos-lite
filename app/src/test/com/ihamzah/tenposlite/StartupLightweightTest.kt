@@ -15,19 +15,19 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /**
- * Gerbang awal harus tampil di Android 10 (target HP lama RAM 2 GB)
+ * Gerbang awal harus tampil di Android 8 (target HP lama RAM 2 GB)
  * tanpa memuat dashboard/laporan dan tanpa bitmap logo besar.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29])
+@Config(sdk = [26])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class StartupAndroid10Test {
+class StartupAndroid8Test {
 
     @get:Rule
     val composeRule = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun freshInstall_showsOnboardingOnAndroid10() {
+    fun freshInstall_showsOnboardingOnAndroid8() {
         composeRule.waitUntil(timeoutMillis = 10_000) {
             composeRule.onAllNodes(
                 androidx.compose.ui.test.hasTestTag("onboarding_screen")
