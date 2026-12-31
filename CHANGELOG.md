@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.1.6 (belum dirilis)
-- Hasil uji: 1.1.5 crash di Samsung A04 saat membuka kasir ("Place was called on a node which was placed already" di LazyVerticalGrid). Perbaikan: semua item grid kasir diberi key stabil ber-namespace (header, strip piutang kondisional, pencarian, kategori, kosong, produk), daftar produk/kategori dideduplikasi per id untuk tampilan, dan komposisi grid dibuat ulang saat switch grid/list agar span item tidak berubah pada node yang sudah ditempatkan. Regression test key/deduplikasi dan render switch grid/list ditambahkan. Perbaikan ini menunggu uji ulang di Samsung A04; belum dinyatakan sembuh.
+- Hasil uji: 1.1.5 crash di Samsung A04 saat membuka kasir ("Place was called on a node which was placed already" di LazyVerticalGrid). Perbaikan: semua item grid kasir diberi key stabil ber-namespace (header, strip piutang kondisional, pencarian, kategori, kosong, produk), daftar produk/kategori dideduplikasi per id untuk tampilan, dan komposisi grid dibuat ulang saat switch grid/list agar span item tidak berubah pada node yang sudah ditempatkan. Regression test key/deduplikasi ditambahkan (test render switch grid/list belum stabil di Robolectric). Perbaikan ini menunggu uji ulang di Samsung A04; belum dinyatakan sembuh.
 - `versionCode` naik ke 8. Fitur 1.1.5 lain tidak diubah.
 
 ## 1.1.5 (belum dirilis)
