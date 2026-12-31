@@ -10,7 +10,7 @@ uji ulang di HP fisik.
 | Checkout lunas tunai/QRIS/transfer | Ada; QRIS/Transfer hanya pilihan metode agar cepat |
 | Split payment | Ada di 1.1.5; perlu uji HP |
 | DP / piutang + pelunasan | Ada di 1.1.5; perlu uji HP |
-| Gambar produk + satuan custom | Ada di 1.1.5; perlu uji HP |
+| Gambar produk + satuan custom | Ada di 1.1.5; gambar dikompres maks 512px JPEG q75 target <=150 KB; perlu uji HP |
 | Kasir grid/list | Ada di 1.1.5; perlu uji HP |
 | COA piutang/hutang/modal awal | Ada di 1.1.5 |
 | Produk terlaris berdasarkan qty | Ada di 1.1.5 |
