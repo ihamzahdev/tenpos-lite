@@ -4,7 +4,7 @@
 
 Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yang berjalan secara lokal, tanpa server Tenta Core untuk transaksi sehari-hari.
 
-> **Status: Release Candidate (source), belum rilis publik.** Versi 1.1.4 **lulus uji di Samsung A04** (setup usaha, printer Bluetooth EPPos RPP02, cetak otomatis, dan perbaikan feedback 1.1.3). Versi 1.1.5 mengerjakan review berikutnya di HP Android 10 RAM 4 GB: gambar produk, satuan custom, tampilan kasir grid/list, split payment, DP/piutang, COA modal awal/hutang/piutang, produk terlaris berdasarkan qty, perbaikan OCR nota minimarket satu baris, kontras tombol pilihan, menu Data Contoh hanya di onboarding, dan icon launcher yang tidak terpotong. Versi 1.1.5 masih perlu diuji ulang di HP fisik. Dukungan HP Android 8/RAM 2 GB sungguhan, OCR foto nota nyata, restore nyata, dan APK release bertanda tangan belum terbukti penuh.
+> **Status: Release Candidate (source), belum rilis publik.** Versi 1.1.4 **lulus uji di Samsung A04** (setup usaha, printer Bluetooth EPPos RPP02, cetak otomatis, dan perbaikan feedback 1.1.3). Versi 1.1.5 mengerjakan review berikutnya di HP Android 10 RAM 4 GB: gambar produk, satuan custom, tampilan kasir grid/list, split payment, DP/piutang, COA modal awal/hutang/piutang, produk terlaris berdasarkan qty, perbaikan OCR nota minimarket satu baris, kontras tombol pilihan, menu Data Contoh hanya di onboarding, dan icon launcher yang tidak terpotong. Versi 1.1.5 crash di Samsung A04 saat membuka kasir (LazyVerticalGrid); versi 1.1.6 memperbaikinya dan menunggu uji ulang di HP fisik, belum dinyatakan sembuh. Dukungan HP Android 8/RAM 2 GB sungguhan, OCR foto nota nyata, restore nyata, dan APK release bertanda tangan belum terbukti penuh.
 
 ## Persyaratan perangkat
 

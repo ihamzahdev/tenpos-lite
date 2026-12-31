@@ -1,7 +1,8 @@
 # Status fitur dan batasan RC
 
-Versi 1.1.5 (belum dirilis publik). Hasil uji perangkat terakhir: 1.1.4 lulus uji
-Samsung A04; review 1.1.5 berasal dari HP Android 10 RAM 4 GB dan masih perlu
+Versi 1.1.6 (belum dirilis publik). Hasil uji perangkat terakhir: 1.1.4 lulus uji
+Samsung A04; 1.1.5 crash LazyGrid di Samsung A04 dan 1.1.6 memperbaikinya,
+menunggu uji ulang. Review fitur 1.1.5 berasal dari HP Android 10 RAM 4 GB dan masih perlu
 uji ulang di HP fisik.
 
 | Area | Status |

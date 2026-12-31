@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ihamzah.tenposlite.data.AppliedDiscount
 import com.ihamzah.tenposlite.data.CartItem
+import com.ihamzah.tenposlite.data.CategoryEntity
 import com.ihamzah.tenposlite.data.CustomerEntity
 import com.ihamzah.tenposlite.data.ProductEntity
 import com.ihamzah.tenposlite.data.SalePaymentInput
@@ -97,6 +99,41 @@ import com.ihamzah.tenposlite.ui.theme.TextPrimary
 import com.ihamzah.tenposlite.ui.theme.TextSecondary
 import com.ihamzah.tenposlite.util.Formatters
 import com.ihamzah.tenposlite.viewmodel.TenPosCoreData
+
+/**
+ * Identitas item LazyGrid kasir.
+ *
+ * Crash 1.1.5 ("Place was called on a node which was placed already"):
+ * header grid tidak punya key, strip piutang bersifat kondisional sehingga
+ * indeks item bergeser, dan span produk berubah 1<->2 pada key yang sama
+ * saat switch grid/list. Kombinasi itu bisa membuat Compose menempatkan
+ * node yang sama dua kali. Perbaikannya: semua item ber-key stabil
+ * ber-namespace, daftar tampilan dideduplikasi per id, dan komposisi grid
+ * dibuat ulang saat mode berubah (key(viewMode) di bawah).
+ */
+internal object KasirGridKeys {
+    const val SUMMARY = "kasir-summary"
+    const val RECEIVABLE = "kasir-receivable"
+    const val SEARCH = "kasir-search"
+    const val CATEGORIES = "kasir-categories"
+    const val EMPTY = "kasir-empty"
+    const val CATEGORY_ALL = "category-all"
+    fun product(id: Long): String = "product-$id"
+    fun category(id: Long): String = "category-$id"
+    fun productContentType(viewMode: String): String = "product-$viewMode"
+}
+
+/** Deduplikasi tampilan saja; data DB tidak diubah. Id 0/duplikat dari
+ *  data contoh/import tidak boleh menghasilkan key LazyGrid yang sama. */
+internal fun dedupeProductsForDisplay(products: List<ProductEntity>): List<ProductEntity> {
+    val seen = HashSet<Long>()
+    return products.filter { seen.add(it.id) }
+}
+
+internal fun dedupeCategoriesForDisplay(categories: List<CategoryEntity>): List<CategoryEntity> {
+    val seen = HashSet<Long>()
+    return categories.filter { seen.add(it.id) }
+}
 
 @Composable
 fun KasirScreen(
@@ -162,7 +199,7 @@ fun KasirScreen(
 
     val filteredProducts by remember(data.products, searchQuery, selectedCategoryId) {
         derivedStateOf {
-            data.products.filter { prod ->
+            dedupeProductsForDisplay(data.products).filter { prod ->
                 prod.isActive &&
                     (selectedCategoryId == null || prod.categoryId == selectedCategoryId) &&
                     (searchQuery.isBlank() ||
@@ -235,6 +272,9 @@ fun KasirScreen(
                 }
             )
 
+            // Komposisi grid dibuat ulang saat mode berubah agar node item
+            // lama tidak ditempatkan ulang dengan span berbeda.
+            key(viewMode) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 modifier = Modifier.fillMaxSize(),
@@ -248,7 +288,7 @@ fun KasirScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Top Summary Cards
-                item(span = { GridItemSpan(2) }) {
+                item(key = KasirGridKeys.SUMMARY, contentType = "header", span = { GridItemSpan(2) }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -272,7 +312,7 @@ fun KasirScreen(
                 }
 
                 if (totalReceivable > 0L) {
-                    item(span = { GridItemSpan(2) }) {
+                    item(key = KasirGridKeys.RECEIVABLE, contentType = "header", span = { GridItemSpan(2) }) {
                         Surface(
                             onClick = { showHistorySheet = true },
                             shape = RoundedCornerShape(12.dp),
@@ -312,7 +352,7 @@ fun KasirScreen(
                 }
 
                 // Search Bar + switch tampilan grid/list
-                item(span = { GridItemSpan(2) }) {
+                item(key = KasirGridKeys.SEARCH, contentType = "header", span = { GridItemSpan(2) }) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -384,12 +424,12 @@ fun KasirScreen(
                 }
 
                 // Category Chips
-                item(span = { GridItemSpan(2) }) {
+                item(key = KasirGridKeys.CATEGORIES, contentType = "header", span = { GridItemSpan(2) }) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(vertical = 0.dp)
                     ) {
-                        item {
+                        item(key = KasirGridKeys.CATEGORY_ALL, contentType = "category") {
                             SelectableChip(
                                 label = "Semua",
                                 selected = selectedCategoryId == null,
@@ -397,7 +437,7 @@ fun KasirScreen(
                                 modifier = Modifier.height(48.dp)
                             )
                         }
-                        items(data.categories, key = { it.id }) { cat ->
+                        items(dedupeCategoriesForDisplay(data.categories), key = { KasirGridKeys.category(it.id) }, contentType = { "category" }) { cat ->
                             val selected = selectedCategoryId == cat.id
                             SelectableChip(
                                 label = cat.name,
@@ -411,7 +451,7 @@ fun KasirScreen(
 
                 // Empty State
                 if (filteredProducts.isEmpty()) {
-                    item(span = { GridItemSpan(2) }) {
+                    item(key = KasirGridKeys.EMPTY, contentType = "empty", span = { GridItemSpan(2) }) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = CardWhite,
@@ -446,7 +486,8 @@ fun KasirScreen(
                 } else {
                     items(
                         filteredProducts,
-                        key = { it.id },
+                        key = { KasirGridKeys.product(it.id) },
+                        contentType = { KasirGridKeys.productContentType(viewMode) },
                         span = { if (viewMode == "list") GridItemSpan(2) else GridItemSpan(1) }
                     ) { product ->
                         val qtyInCart = cart[product.id]?.qty ?: 0.0
@@ -465,6 +506,7 @@ fun KasirScreen(
                         }
                     }
                 }
+            }
             }
         }
 
