@@ -1,3 +1,6 @@
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.tasks.Copy
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -123,8 +126,14 @@ dependencies {
 // maupun signed release. Nama artifact GitHub Actions diatur workflow.
 androidComponents {
   onVariants { variant ->
-    variant.outputs.forEach { output ->
-      output.outputFileName.set("tenposlite.apk")
+    val variantName = variant.name.replaceFirstChar { it.uppercase() }
+    val copyApk = tasks.register<Copy>("copyTenPosLiteApk$variantName") {
+      from(variant.artifacts.get(SingleArtifact.APK))
+      into(layout.buildDirectory.dir("outputs/apk/${variant.buildType}"))
+      rename { "tenposlite.apk" }
+    }
+    tasks.named("assemble$variantName") {
+      dependsOn(copyApk)
     }
   }
 }
