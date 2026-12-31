@@ -94,7 +94,7 @@ jobs:
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           BADGING="$("$AAPT2" dump badging "$APK" | head -1)"
           echo "$BADGING"
-          PACKAGE="$(echo "$BADGING" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+          PACKAGE="$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
           VERSION_CODE="$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
           VERSION_NAME="$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
           if [[ "$PACKAGE" != "com.tenpos.lite" ]]; then
