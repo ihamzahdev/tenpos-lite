@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-  namespace = "com.ihamzah.tenposlite"
+  namespace = "com.tenpos.lite"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.ihamzah.tenposlite"
+    applicationId = "com.tenpos.lite"
     minSdk = 26 // Android 8.0, target HP lama RAM 2 GB
     targetSdk = 35 // Lebih konservatif untuk Android 8-14; compileSdk tetap 37 untuk library
-    versionCode = 9
-    versionName = "1.1.7"
+    versionCode = 10
+    versionName = "1.2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -63,17 +63,19 @@ android {
     compose = true
     buildConfig = true
   }
-  // Source Kotlin proyek ini berada di app/src/main/com/..., app/src/test/com/...,
-  // dan app/src/androidTest/com/... (bukan folder java/ atau kotlin/ bawaan AGP).
+  // Source Kotlin proyek ini berada di app/src/main/com/tenpos/lite/...,
+  // app/src/test/com/tenpos/lite/..., dan app/src/androidTest/com/tenpos/lite/...
+  // (bukan folder java/ atau kotlin/ bawaan AGP).
   // Tanpa pendaftaran eksplisit ini AGP build hijau tetapi tidak mengompilasi
   // kelas aplikasi ke DEX, sehingga MainActivity ClassNotFoundException saat dibuka.
-  // Root srcDir adalah folder induk paket "com" agar package tetap cocok.
+  // Root srcDir dipersempit ke folder paket final agar hanya source
+  // com.tenpos.lite yang dikompilasi.
   // AGP 9 built-in Kotlin hanya mengompilasi folder yang didaftarkan ke set
   // "kotlin" (bukan "java"), jadi root paket didaftarkan ke kotlin.directories.
   sourceSets {
-    getByName("main") { kotlin.directories += "src/main" }
-    getByName("test") { kotlin.directories += "src/test" }
-    getByName("androidTest") { kotlin.directories += "src/androidTest" }
+    getByName("main") { kotlin.directories += "src/main/com/tenpos/lite" }
+    getByName("test") { kotlin.directories += "src/test/com/tenpos/lite" }
+    getByName("androidTest") { kotlin.directories += "src/androidTest/com/tenpos/lite" }
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
   dependenciesInfo {
@@ -115,3 +117,14 @@ dependencies {
   "ksp"(libs.androidx.room.compiler)
 }
 
+
+
+// Nama berkas APK selalu persis tenposlite.apk, baik build uji internal
+// maupun signed release. Nama artifact GitHub Actions diatur workflow.
+androidComponents {
+  onVariants { variant ->
+    variant.outputs.forEach { output ->
+      output.outputFileName.set("tenposlite.apk")
+    }
+  }
+}
