@@ -1,6 +1,3 @@
-import com.android.build.api.artifact.SingleArtifact
-import org.gradle.api.tasks.Copy
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
@@ -118,26 +115,4 @@ dependencies {
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   "ksp"(libs.androidx.room.compiler)
-}
-
-
-
-// Nama berkas APK selalu persis tenposlite.apk, baik build uji internal
-// maupun signed release. Nama artifact GitHub Actions diatur workflow.
-androidComponents {
-  onVariants { variant ->
-    val variantName = variant.name.replaceFirstChar { it.uppercase() }
-    val copyApk = tasks.register<Copy>("copyTenPosLiteApk$variantName") {
-      from(variant.artifacts.get(SingleArtifact.APK)) {
-        include("*.apk")
-        rename { "tenposlite.apk" }
-      }
-      into(layout.buildDirectory.dir("outputs/apk/${variant.buildType}"))
-    }
-    tasks.configureEach {
-      if (name == "assemble$variantName") {
-        dependsOn(copyApk)
-      }
-    }
-  }
 }
