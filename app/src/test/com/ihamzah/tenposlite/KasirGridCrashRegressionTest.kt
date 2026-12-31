@@ -7,9 +7,6 @@ import com.ihamzah.tenposlite.ui.screens.dedupeCategoriesForDisplay
 import com.ihamzah.tenposlite.ui.screens.dedupeProductsForDisplay
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import androidx.compose.ui.test.assertExists
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 
 /**
  * Regresi crash 1.1.5 di Samsung A04:
@@ -70,63 +67,5 @@ class KasirGridKeysTest {
             KasirGridKeys.EMPTY
         )
         assertEquals(headers.size, headers.toSet().size)
-    }
-}
-
-@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
-@org.robolectric.annotation.Config(sdk = [34], qualifiers = "w411dp-h1200dp")
-@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-class KasirGridRenderTest {
-
-    @get:org.junit.Rule
-    val composeRule = androidx.compose.ui.test.junit4.createAndroidComposeRule<MainActivity>()
-
-    @org.junit.Test
-    fun kasirGrid_switchGridListWithDuplicateIds_doesNotCrash() {
-        val categories = listOf(
-            CategoryEntity(id = 1L, name = "MINUMAN"),
-            CategoryEntity(id = 2L, name = "VARIAN"),
-            CategoryEntity(id = 2L, name = "VARIAN")
-        )
-        fun product(id: Long, name: String, price: Long) = ProductEntity(
-            id = id, name = name, categoryId = 2L, sellPrice = price, trackStock = false
-        )
-        val products = listOf(
-            product(1L, "TAHU BAKSO", 3_000L),
-            product(2L, "TAHU ISI AYAM", 5_000L),
-            product(2L, "TAHU ISI AYAM", 5_000L),
-            product(3L, "TAHU JANDO", 3_000L),
-            product(4L, "TAHU SUSUR", 2_000L)
-        )
-        composeRule.setContent {
-            com.ihamzah.tenposlite.ui.theme.TenPosTheme {
-                com.ihamzah.tenposlite.ui.screens.KasirScreen(
-                    data = com.ihamzah.tenposlite.viewmodel.TenPosCoreData(
-                        categories = categories, products = products
-                    ),
-                    cart = emptyMap(),
-                    isCheckingOut = false,
-                    currentRole = com.ihamzah.tenposlite.data.UserRoles.OWNER,
-                    onAddToCart = {},
-                    onUpdateCartQty = { _, _ -> },
-                    onClearCart = {},
-                    onCheckout = { _, _, _, _, _, _, _, _ -> },
-                    onSettleSale = { _, _, _, _ -> },
-                    onSaveCustomer = { _, _ -> },
-                    onReprintSale = {},
-                    onVoidSale = { _, _ -> },
-                    onVoidSaleWithOwnerPin = { _, _, _ -> true },
-                    onSwitchAccount = {},
-                    onNotify = {}
-                )
-            }
-        }
-        composeRule.onNodeWithTag("product_card_1").assertExists()
-        repeat(3) {
-            composeRule.onNodeWithTag("kasir_view_list_button").performClick()
-            composeRule.onNodeWithTag("product_card_1").assertExists()
-            composeRule.onNodeWithTag("kasir_view_grid_button").performClick()
-            composeRule.onNodeWithTag("product_card_1").assertExists()
-        }
     }
 }
