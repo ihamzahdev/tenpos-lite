@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -63,20 +64,28 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,6 +100,7 @@ import com.ihamzah.tenposlite.data.DiscountTypes
 import com.ihamzah.tenposlite.data.PaymentKinds
 import com.ihamzah.tenposlite.data.PaymentMethods
 import com.ihamzah.tenposlite.data.PrintMethods
+import com.ihamzah.tenposlite.data.ProductUnitEntity
 import com.ihamzah.tenposlite.data.ProductUnits
 import com.ihamzah.tenposlite.data.PromoEntity
 import com.ihamzah.tenposlite.data.SaleEntity
@@ -124,6 +134,7 @@ import com.ihamzah.tenposlite.ui.theme.TextPrimary
 import com.ihamzah.tenposlite.ui.theme.TextSecondary
 import com.ihamzah.tenposlite.ui.theme.WhatsAppGreen
 import com.ihamzah.tenposlite.ui.theme.WhatsAppGreenBg
+import com.ihamzah.tenposlite.util.CheckoutQtyInput
 import com.ihamzah.tenposlite.util.ContactImportUtil
 import com.ihamzah.tenposlite.util.Formatters
 import com.ihamzah.tenposlite.util.PrintExportUtil
@@ -417,15 +428,263 @@ private fun PaymentBreakdownRows(
     }
 }
 
+/**
+ * Editor qty checkout: angka di antara tombol - dan + bisa diketuk dan
+ * diketik langsung (mis. pesanan 500 pcs) dengan keyboard angka.
+ *
+ * Qty valid langsung diterapkan agar subtotal/total/diskon/split/DP dan
+ * badge keranjang ikut berubah. Qty kosong/nol/melebihi stok tidak mengubah
+ * keranjang diam-diam: pesan tampil di bawah field, pembayaran terblokir
+ * lewat [onValidityChanged], dan item hanya terhapus lewat konfirmasi.
+ */
+@Composable
+private fun CheckoutQtyEditor(
+    item: CartItem,
+    allowsDecimal: Boolean,
+    allowNegativeStock: Boolean,
+    onUpdateQty: (Long, Double) -> Boolean,
+    onValidityChanged: (Boolean) -> Unit
+) {
+    val product = item.product
+    val focusManager = LocalFocusManager.current
+    var field by remember(product.id) {
+        mutableStateOf(
+            TextFieldValue(CheckoutQtyInput.formatForInput(item.qty, allowsDecimal))
+        )
+    }
+    // Qty terakhir yang berasal dari ketikan field ini. Perubahan qty dari
+    // tombol +/- berbeda dari nilai ini, jadi field disinkronkan ulang;
+    // ketikan sendiri tidak menimpa teks/kursor yang sedang diedit.
+    var lastAppliedQty by remember(product.id) { mutableStateOf(item.qty) }
+    var errorMessage by remember(product.id) { mutableStateOf<String?>(null) }
+    var zeroPending by remember(product.id) { mutableStateOf(false) }
+    var showRemoveConfirm by remember(product.id) { mutableStateOf(false) }
+
+    LaunchedEffect(item.qty) {
+        if (kotlin.math.abs(item.qty - lastAppliedQty) > 1e-9) {
+            lastAppliedQty = item.qty
+            field = TextFieldValue(CheckoutQtyInput.formatForInput(item.qty, allowsDecimal))
+            errorMessage = null
+            zeroPending = false
+            onValidityChanged(true)
+        }
+    }
+    // Item terhapus dari keranjang tidak boleh terus memblokir pembayaran.
+    androidx.compose.runtime.DisposableEffect(product.id) {
+        onDispose { onValidityChanged(true) }
+    }
+
+    fun revertToCartQty() {
+        field = TextFieldValue(CheckoutQtyInput.formatForInput(item.qty, allowsDecimal))
+        errorMessage = null
+        zeroPending = false
+        onValidityChanged(true)
+        focusManager.clearFocus()
+    }
+
+    fun onTextChange(newValue: TextFieldValue) {
+        val sanitized = CheckoutQtyInput.sanitize(newValue.text, allowsDecimal)
+        field = if (sanitized == newValue.text) {
+            newValue
+        } else {
+            TextFieldValue(sanitized, TextRange(sanitized.length))
+        }
+        if (sanitized.endsWith(",")) {
+            // Sedang mengetik desimal, mis. "0," menuju "0,5".
+            errorMessage = "Lengkapi angka di belakang koma."
+            zeroPending = false
+            onValidityChanged(false)
+            return
+        }
+        when (val result = CheckoutQtyInput.parse(
+            input = sanitized,
+            allowsDecimal = allowsDecimal,
+            unit = product.unit,
+            trackStock = product.trackStock,
+            allowNegativeStock = allowNegativeStock,
+            stock = product.stock,
+            sellPrice = product.sellPrice
+        )) {
+            CheckoutQtyInput.Result.Empty -> {
+                errorMessage = "Qty belum diisi. Isi angka, atau kembalikan ke qty sebelumnya."
+                zeroPending = false
+                onValidityChanged(false)
+            }
+            CheckoutQtyInput.Result.Zero -> {
+                errorMessage = null
+                zeroPending = true
+                onValidityChanged(false)
+            }
+            is CheckoutQtyInput.Result.Valid -> {
+                if (onUpdateQty(product.id, result.qty)) {
+                    errorMessage = null
+                    zeroPending = false
+                    onValidityChanged(true)
+                    lastAppliedQty = result.qty
+                } else {
+                    // Stok berubah sejak item masuk keranjang: jangan
+                    // tampilkan qty ketikan seolah sudah diterapkan.
+                    errorMessage = if (product.trackStock && !allowNegativeStock) {
+                        "Qty tidak bisa diterapkan. Stok ${product.name} " +
+                            "tersisa ${Formatters.formatQty(product.stock)} ${product.unit}."
+                    } else {
+                        "Qty tidak bisa diterapkan. Periksa kembali angkanya."
+                    }
+                    zeroPending = false
+                    onValidityChanged(false)
+                }
+            }
+            is CheckoutQtyInput.Result.ExceedsStock -> {
+                errorMessage = result.message
+                zeroPending = false
+                onValidityChanged(false)
+            }
+            is CheckoutQtyInput.Result.Invalid -> {
+                errorMessage = result.message
+                zeroPending = false
+                onValidityChanged(false)
+            }
+        }
+    }
+
+    Column {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                onClick = {
+                    if (item.qty - 1.0 <= 0.0) {
+                        showRemoveConfirm = true
+                    } else {
+                        onUpdateQty(product.id, item.qty - 1.0)
+                    }
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = CardWhite,
+                border = BorderStroke(1.dp, BorderHairline)
+            ) {
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Remove,
+                        contentDescription = "Kurangi qty ${product.name}",
+                        tint = TextPrimary
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = field,
+                onValueChange = ::onTextChange,
+                singleLine = true,
+                isError = errorMessage != null || zeroPending,
+                suffix = { Text(product.unit) },
+                placeholder = { Text("Qty") },
+                textStyle = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                    textAlign = TextAlign.Center
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (allowsDecimal) KeyboardType.Decimal else KeyboardType.Number,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (errorMessage == null && !zeroPending) {
+                            focusManager.clearFocus()
+                        }
+                    }
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .onFocusChanged { state ->
+                        if (state.isFocused && field.text.isNotEmpty()) {
+                            // Pilih semua agar 1 mudah diganti 500.
+                            field = field.copy(selection = TextRange(0, field.text.length))
+                        }
+                    }
+                    .semantics {
+                        contentDescription =
+                            "Jumlah ${product.name} dalam ${product.unit}. Ketuk untuk mengubah qty."
+                    }
+                    .testTag("checkout_qty_${product.id}")
+            )
+            Surface(
+                onClick = { onUpdateQty(product.id, item.qty + 1.0) },
+                shape = RoundedCornerShape(10.dp),
+                color = CardWhite,
+                border = BorderStroke(1.dp, BorderHairline)
+            ) {
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Add,
+                        contentDescription = "Tambah qty ${product.name}",
+                        tint = ForestGreen
+                    )
+                }
+            }
+        }
+        if (errorMessage != null || zeroPending) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = errorMessage
+                        ?: "Qty 0. Item belum dihapus; ubah angka atau hapus item.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = StatusError,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { revertToCartQty() }) {
+                    Text("Kembalikan")
+                }
+                if (zeroPending) {
+                    TextButton(onClick = { showRemoveConfirm = true }) {
+                        Text("Hapus item", color = StatusError, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showRemoveConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveConfirm = false },
+            title = { Text("Hapus item?") },
+            text = { Text("${product.name} akan dihapus dari keranjang.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRemoveConfirm = false
+                        onValidityChanged(true)
+                        onUpdateQty(product.id, 0.0)
+                    }
+                ) {
+                    Text("Hapus item", color = StatusError, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveConfirm = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+}
+
 @Composable
 fun CheckoutModalDialog(
     cartItems: List<CartItem>,
+    productUnits: List<ProductUnitEntity> = emptyList(),
     settings: StoreSettingsEntity,
     promos: List<PromoEntity>,
     customers: List<CustomerEntity>,
     isCheckingOut: Boolean,
     onDismiss: () -> Unit,
-    onUpdateQty: (Long, Double) -> Unit,
+    onUpdateQty: (Long, Double) -> Boolean,
     onClearCart: () -> Unit,
     onSaveCustomer: (CustomerEntity, (CustomerEntity) -> Unit) -> Unit,
     onConfirmPayment: (List<SalePaymentInput>, Long, Boolean, String, AppliedDiscount?, String?, String?) -> Unit,
@@ -433,6 +692,10 @@ fun CheckoutModalDialog(
 ) {
     val context = LocalContext.current
     val subtotal = cartItems.sumOf { it.subtotal }
+    // Qty yang sedang diedit tetapi belum valid (kosong/nol/melebihi stok)
+    // memblokir pembayaran agar kasir tidak menagih qty lama tanpa sadar.
+    val qtyValidity = remember { mutableStateMapOf<Long, Boolean>() }
+    val allQtyValid = cartItems.all { qtyValidity[it.product.id] != false }
 
     // Discount state
     var discountTab by remember { mutableStateOf("NONE") } // NONE, MANUAL, PROMO
@@ -538,7 +801,7 @@ fun CheckoutModalDialog(
 
     // QRIS/Transfer hanya pilihan metode: tanpa gambar QRIS, nomor rekening,
     // dan checklist penerimaan, supaya transaksi cepat selesai.
-    val canSubmit = !isCheckingOut && cartItems.isNotEmpty() && total > 0L && when (payMode) {
+    val canSubmit = !isCheckingOut && cartItems.isNotEmpty() && allQtyValid && total > 0L && when (payMode) {
         "SPLIT" -> splitTotal == total &&
             (splitCashApplied == 0L || splitCashTendered >= splitCashApplied)
         "DP" -> dpAmount >= 1L && dpAmount < total &&
@@ -604,10 +867,11 @@ fun CheckoutModalDialog(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         cartItems.forEach { item ->
-                            val allowsDecimal = ProductUnits.allowsDecimal(item.product.unit)
-                            var qtyText by remember(item.product.id, item.qty) {
-                                mutableStateOf(Formatters.formatQty(item.qty).replace(".", "").replace(",", "."))
-                            }
+                            // Satuan custom membawa flag desimalnya sendiri;
+                            // satuan bawaan lama memakai aturan ProductUnits.
+                            val allowsDecimal = productUnits
+                                .firstOrNull { it.name == item.product.unit }?.allowsDecimal
+                                ?: ProductUnits.allowsDecimal(item.product.unit)
                             Column {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -629,61 +893,15 @@ fun CheckoutModalDialog(
                                     )
                                 }
                                 Spacer(Modifier.height(6.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(
-                                        onClick = { onUpdateQty(item.product.id, item.qty - 1.0) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = CardWhite,
-                                        border = BorderStroke(1.dp, BorderHairline)
-                                    ) {
-                                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Remove, contentDescription = "Kurangi", tint = TextPrimary)
-                                        }
+                                CheckoutQtyEditor(
+                                    item = item,
+                                    allowsDecimal = allowsDecimal,
+                                    allowNegativeStock = settings.allowNegativeStock,
+                                    onUpdateQty = onUpdateQty,
+                                    onValidityChanged = { valid ->
+                                        qtyValidity[item.product.id] = valid
                                     }
-                                    if (allowsDecimal) {
-                                        OutlinedTextField(
-                                            value = qtyText,
-                                            onValueChange = {
-                                                qtyText = it
-                                                val parsed = Formatters.parseDecimalInput(it)
-                                                if (parsed != null && parsed > 0) {
-                                                    onUpdateQty(item.product.id, parsed)
-                                                }
-                                            },
-                                            singleLine = true,
-                                            suffix = { Text(item.product.unit) },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(48.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(CardWhite),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                "${Formatters.formatQty(item.qty)} ${item.product.unit}",
-                                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum")
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = { onUpdateQty(item.product.id, item.qty + 1.0) },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = CardWhite,
-                                        border = BorderStroke(1.dp, BorderHairline)
-                                    ) {
-                                        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.Add, contentDescription = "Tambah", tint = ForestGreen)
-                                        }
-                                    }
-                                }
+                                )
                             }
                             if (item != cartItems.last()) HorizontalDivider(color = BorderHairline)
                         }

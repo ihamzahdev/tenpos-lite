@@ -36,6 +36,7 @@ import com.ihamzah.tenposlite.data.UserRoles
 import com.ihamzah.tenposlite.util.BackupNeedsPassphraseException
 import com.ihamzah.tenposlite.util.BluetoothConnectionState
 import com.ihamzah.tenposlite.util.BluetoothPrinterManager
+import com.ihamzah.tenposlite.util.CheckoutQtyInput
 import com.ihamzah.tenposlite.util.ContactImportUtil
 import com.ihamzah.tenposlite.util.CryptoUtil
 import com.ihamzah.tenposlite.util.DecryptedBackupPreview
@@ -734,6 +735,10 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         val current = _cart.value.toMutableMap()
         val existing = current[product.id]
         val nextQty = (existing?.qty ?: 0.0) + 1.0
+        if (nextQty > CheckoutQtyInput.MAX_QTY) {
+            emitToast("Qty ${product.name} sudah maksimal ${Formatters.formatQty(CheckoutQtyInput.MAX_QTY)} ${product.unit}.")
+            return
+        }
         val allowNeg = coreData.value.settings.allowNegativeStock
         if (product.trackStock && !allowNeg && nextQty > product.stock + 1e-6) {
             emitToast("Stok ${product.name} tidak mencukupi (sisa ${Formatters.formatQty(product.stock)} ${product.unit}).")
@@ -743,23 +748,36 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         _cart.value = current
     }
 
-    fun updateCartQty(productId: Long, newQty: Double) {
+    /**
+     * Ubah qty keranjang. Mengembalikan true bila qty diterapkan; false bila
+     * ditolak (melebihi stok/batas qty) agar UI tidak menampilkan angka
+     * ketikan seolah sudah masuk keranjang.
+     */
+    fun updateCartQty(productId: Long, newQty: Double): Boolean {
         val current = _cart.value.toMutableMap()
-        val item = current[productId] ?: return
+        val item = current[productId] ?: return false
         val freshProduct = coreData.value.products.firstOrNull { it.id == productId } ?: item.product
         if (newQty <= 0.0) {
             current.remove(productId)
             _cart.value = current
-            return
+            return true
         }
         val rounded = Math.round(newQty * 1000.0) / 1000.0
+        if (!rounded.isFinite() || rounded > CheckoutQtyInput.MAX_QTY ||
+            (freshProduct.sellPrice > 0L &&
+                rounded > CheckoutQtyInput.MAX_LINE_SUBTOTAL.toDouble() / freshProduct.sellPrice.toDouble())
+        ) {
+            emitToast("Qty ${freshProduct.name} terlalu besar. Maksimal ${Formatters.formatQty(CheckoutQtyInput.MAX_QTY)} ${freshProduct.unit} per item.")
+            return false
+        }
         val allowNeg = coreData.value.settings.allowNegativeStock
         if (freshProduct.trackStock && !allowNeg && rounded > freshProduct.stock + 1e-6) {
             emitToast("Stok ${freshProduct.name} tersisa ${Formatters.formatQty(freshProduct.stock)} ${freshProduct.unit}.")
-            return
+            return false
         }
         current[productId] = CartItem(product = freshProduct, qty = rounded)
         _cart.value = current
+        return true
     }
 
     fun clearCart() {

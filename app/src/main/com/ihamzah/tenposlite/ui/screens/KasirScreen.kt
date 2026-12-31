@@ -142,7 +142,7 @@ fun KasirScreen(
     isCheckingOut: Boolean,
     currentRole: String,
     onAddToCart: (ProductEntity) -> Unit,
-    onUpdateCartQty: (Long, Double) -> Unit,
+    onUpdateCartQty: (Long, Double) -> Boolean,
     onClearCart: () -> Unit,
     onCheckout: (List<SalePaymentInput>, Long, Boolean, String, AppliedDiscount?, String?, String?, () -> Unit) -> Unit,
     onSettleSale: (Long, List<SalePaymentInput>, Long, () -> Unit) -> Unit,
@@ -593,6 +593,7 @@ fun KasirScreen(
     if (showCheckoutSheet) {
         CheckoutModalDialog(
             cartItems = cart.values.toList(),
+            productUnits = data.productUnits,
             settings = data.settings,
             promos = data.promos,
             customers = data.customers,

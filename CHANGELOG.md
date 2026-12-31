@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.7 (belum dirilis)
+- Checkout: qty tiap item kini bisa diketuk dan diketik langsung dengan keyboard angka (mis. pesanan 500 pcs) tanpa menekan tombol + berulang; tombol +/- tetap ada. Angka lama terseleksi saat field diketuk agar mudah diganti, dan subtotal item, total tagihan, diskon, split/DP, serta badge keranjang langsung mengikuti qty valid.
+- Validasi qty: satuan bulat (pcs dan satuan custom non-desimal) hanya bilangan bulat, satuan desimal (kg/liter/meter/custom desimal) menerima koma/titik maks 3 angka di belakang koma. Field kosong tidak menghapus item, qty 0 hanya menghapus item lewat konfirmasi "Hapus item", dan qty melebihi stok yang dilacak ditolak dengan pesan sisa stok (kecuali stok tidak dilacak atau stok minus diizinkan). Qty dibatasi maks 1.000.000 per item agar subtotal tidak overflow. Selama qty belum valid, pembayaran terblokir agar kasir tidak menagih qty lama tanpa sadar.
+- Perbaikan crash LazyGrid 1.1.6 tetap menunggu uji ulang di Samsung A04; belum dinyatakan sembuh. `versionCode` naik ke 9.
+
 ## 1.1.6 (belum dirilis)
 - Hasil uji: 1.1.5 crash di Samsung A04 saat membuka kasir ("Place was called on a node which was placed already" di LazyVerticalGrid). Perbaikan: semua item grid kasir diberi key stabil ber-namespace (header, strip piutang kondisional, pencarian, kategori, kosong, produk), daftar produk/kategori dideduplikasi per id untuk tampilan, dan komposisi grid dibuat ulang saat switch grid/list agar span item tidak berubah pada node yang sudah ditempatkan. Regression test key/deduplikasi ditambahkan (test render switch grid/list belum stabil di Robolectric). Perbaikan ini menunggu uji ulang di Samsung A04; belum dinyatakan sembuh.
 - `versionCode` naik ke 8. Fitur 1.1.5 lain tidak diubah.

@@ -12,8 +12,8 @@ android {
     applicationId = "com.ihamzah.tenposlite"
     minSdk = 26 // Android 8.0, target HP lama RAM 2 GB
     targetSdk = 35 // Lebih konservatif untuk Android 8-14; compileSdk tetap 37 untuk library
-    versionCode = 8
-    versionName = "1.1.6"
+    versionCode = 9
+    versionName = "1.1.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
