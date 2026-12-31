@@ -1,7 +1,6 @@
 package com.ihamzah.tenposlite
 
 import androidx.compose.ui.test.assertExists
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -134,13 +133,13 @@ class KasirGridRenderTest {
                 )
             }
         }
-        composeRule.onNodeWithTag("product_card_1").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("product_card_1").assertExists()
         // Switch bolak-balik: span item berubah 1<->2, jalur crash 1.1.5.
         repeat(3) {
-            composeRule.onNodeWithTag("kasir_view_list_button").performScrollTo().performClick()
-            composeRule.onNodeWithTag("product_card_1").performScrollTo().assertExists()
-            composeRule.onNodeWithTag("kasir_view_grid_button").performScrollTo().performClick()
-            composeRule.onNodeWithTag("product_card_1").performScrollTo().assertExists()
+            composeRule.onNodeWithTag("kasir_view_list_button").performClick()
+            composeRule.onNodeWithTag("product_card_1").assertExists()
+            composeRule.onNodeWithTag("kasir_view_grid_button").performClick()
+            composeRule.onNodeWithTag("product_card_1").assertExists()
         }
     }
 }
