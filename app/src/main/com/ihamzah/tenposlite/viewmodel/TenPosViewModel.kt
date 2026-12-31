@@ -921,7 +921,8 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     /**
      * Simpan produk beserta gambar pilihan pengguna. Gambar disalin terkompresi
-     * ke penyimpanan internal (maks 512px) agar tetap tampil offline dan ikut
+     * ke penyimpanan internal (maks 512px, JPEG kualitas 75, target
+     * <=150 KB per gambar) agar tetap tampil offline, hemat ruang, dan ikut
      * backup; file lama yang diganti/dihapus dibersihkan.
      */
     fun saveProduct(
@@ -954,7 +955,8 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                             sourceUri = imageUri,
                             subFolder = "product_images",
                             maxDimension = 512,
-                            quality = 75
+                            quality = 75,
+                            maxBytes = 150_000
                         )
                     }
                     imageKey = savedPath

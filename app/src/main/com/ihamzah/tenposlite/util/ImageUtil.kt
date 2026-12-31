@@ -65,7 +65,8 @@ object ImageUtil {
         sourceUri: Uri,
         subFolder: String,
         maxDimension: Int = 1280,
-        quality: Int = 78
+        quality: Int = 78,
+        maxBytes: Int = 200_000
     ): String? = withContext(Dispatchers.IO) {
         try {
             val exifMatrix = readExifMatrix(context, sourceUri)
@@ -106,11 +107,34 @@ object ImageUtil {
                 oriented
             }
 
+            // Kompres terukur: turunkan kualitas bertahap, lalu dimensi,
+            // sampai file <= maxBytes agar penyimpanan & backup tidak
+            // membengkak. File asli besar tidak pernah disalin.
+            var bitmapToEncode = finalBitmap
+            var encoded = encodeJpeg(bitmapToEncode, quality)
+            var currentQuality = quality
+            while (encoded.size > maxBytes && currentQuality > 45) {
+                currentQuality -= 10
+                encoded = encodeJpeg(bitmapToEncode, currentQuality)
+            }
+            while (encoded.size > maxBytes &&
+                max(bitmapToEncode.width, bitmapToEncode.height) > 256
+            ) {
+                val smaller = Bitmap.createScaledBitmap(
+                    bitmapToEncode,
+                    (bitmapToEncode.width * 3 / 4).coerceAtLeast(1),
+                    (bitmapToEncode.height * 3 / 4).coerceAtLeast(1),
+                    true
+                )
+                if (bitmapToEncode != finalBitmap) bitmapToEncode.recycle()
+                bitmapToEncode = smaller
+                encoded = encodeJpeg(bitmapToEncode, currentQuality)
+            }
+
             val outDir = File(context.filesDir, subFolder).apply { mkdirs() }
             val outFile = File(outDir, "${subFolder}_${System.currentTimeMillis()}.jpg")
-            FileOutputStream(outFile).use { fos ->
-                finalBitmap.compress(Bitmap.CompressFormat.JPEG, quality, fos)
-            }
+            FileOutputStream(outFile).use { fos -> fos.write(encoded) }
+            if (bitmapToEncode != finalBitmap) bitmapToEncode.recycle()
             if (oriented != decoded) decoded.recycle()
             if (finalBitmap != oriented) oriented.recycle()
             finalBitmap.recycle()
@@ -118,6 +142,12 @@ object ImageUtil {
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun encodeJpeg(bitmap: Bitmap, quality: Int): ByteArray {
+        val stream = java.io.ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(1, 100), stream)
+        return stream.toByteArray()
     }
 
     /**

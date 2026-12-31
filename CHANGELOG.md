@@ -2,7 +2,7 @@
 
 ## 1.1.5 (belum dirilis)
 - Hasil uji: 1.1.4 lulus uji Samsung A04. Review berikutnya dilakukan di HP Android 10 RAM 4 GB dengan screenshot fitur; versi ini mengerjakan review tersebut dan perlu diuji ulang di HP fisik.
-- Gambar produk: tambah/ganti/hapus dari galeri di form produk, disalin terkompresi (maks 512px) ke penyimpanan internal agar tampil offline di kasir grid/list dan kelola produk, serta ikut backup/restore.
+- Gambar produk: tambah/ganti/hapus dari galeri di form produk, disalin terkompresi (maks 512px, JPEG kualitas 75, target <=150 KB per gambar; kualitas/dimensi diturunkan bertahap bila melebihi) ke penyimpanan internal agar tampil offline di kasir grid/list dan kelola produk, serta ikut backup/restore.
 - Satuan produk bisa dikelola: satuan bawaan (pcs/kg/liter/meter) tetap ada, satuan custom bisa ditambah (termasuk pilihan boleh desimal) dan dihapus; satuan yang masih dipakai produk ditolak dihapus dengan pesan. Database naik ke versi 10; satuan custom lama yang sudah dipakai produk ikut terdaftar saat migrasi.
 - Kasir: tombol +Produk dihilangkan, diganti switch tampilan grid/list yang diingat aplikasi. List padat berisi gambar, nama, harga, stok, dan qty di keranjang; tap tetap menambah ke keranjang.
 - Split payment: satu transaksi dibayar beberapa metode (tunai/QRIS/transfer) dengan nominal per metode; total harus sama dengan tagihan, kembalian tunai dihitung dari uang diserahkan, saldo kas tunai vs QRIS/transfer teralokasi per metode, rincian tampil di struk/riwayat/laporan.

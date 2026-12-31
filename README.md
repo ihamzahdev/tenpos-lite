@@ -14,7 +14,7 @@ Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yan
 ## Fitur utama
 
 - Transaksi kasir, katalog produk, diskon, dan metode pembayaran lokal: lunas tunai/QRIS/transfer, **split payment** (beberapa metode dalam satu transaksi), dan **DP** (bayar sebagian, sisa tercatat piutang dan bisa dilunasi dari riwayat).
-- Gambar produk dari galeri (disalin terkompresi ke penyimpanan internal, tampil offline di kasir grid/list dan kelola produk, ikut backup/restore) dan satuan produk yang bisa ditambah/dihapus (satuan bawaan tetap ada; satuan yang masih dipakai produk tidak bisa dihapus).
+- Gambar produk dari galeri (disalin terkompresi ke penyimpanan internal (maks 512px, target <=150 KB per gambar agar hemat ruang dan backup tidak membengkak), tampil offline di kasir grid/list dan kelola produk, ikut backup/restore) dan satuan produk yang bisa ditambah/dihapus (satuan bawaan tetap ada; satuan yang masih dipakai produk tidak bisa dihapus).
 - COA bawaan termasuk **Piutang Usaha, Hutang Usaha, dan Modal Awal Pemilik**; sisa DP tampil sebagai piutang. Produk terlaris diurutkan berdasarkan **qty terjual terbanyak**.
 - Pengelolaan stok, ringkasan keuangan, serta laporan laba-rugi.
 - Pemindaian nota melalui OCR ML Kit unbundled (model diunduh sekali lewat Google Play Services, lalu berjalan di perangkat); input manual selalu tersedia.
