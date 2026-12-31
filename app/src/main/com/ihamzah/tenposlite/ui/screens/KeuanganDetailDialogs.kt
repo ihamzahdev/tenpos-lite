@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,10 +79,12 @@ import com.ihamzah.tenposlite.data.ExpenseCategoryEntity
 import com.ihamzah.tenposlite.data.ExpenseEntity
 import com.ihamzah.tenposlite.data.ExpenseItem
 import com.ihamzah.tenposlite.data.ExpenseItemCodec
+import com.ihamzah.tenposlite.data.PaymentKinds
 import com.ihamzah.tenposlite.data.PaymentMethods
 import com.ihamzah.tenposlite.data.SaleStatuses
 import com.ihamzah.tenposlite.data.SaleWithItems
 import com.ihamzah.tenposlite.data.StoreSettingsEntity
+import com.ihamzah.tenposlite.ui.components.SelectableChip
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeSoft
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeText
 import com.ihamzah.tenposlite.ui.theme.BorderHairline
@@ -98,6 +99,8 @@ import com.ihamzah.tenposlite.ui.theme.StatusInfo
 import com.ihamzah.tenposlite.ui.theme.StatusInfoBg
 import com.ihamzah.tenposlite.ui.theme.StatusSuccess
 import com.ihamzah.tenposlite.ui.theme.StatusSuccessBg
+import com.ihamzah.tenposlite.ui.theme.StatusWarning
+import com.ihamzah.tenposlite.ui.theme.StatusWarningBg
 import com.ihamzah.tenposlite.ui.theme.SurfaceMuted
 import com.ihamzah.tenposlite.ui.theme.TextPrimary
 import com.ihamzah.tenposlite.ui.theme.TextSecondary
@@ -121,6 +124,7 @@ fun SaleDetailModalDialog(
     val sale = saleWithItems.sale
     val items = saleWithItems.items
     val isVoid = sale.status == SaleStatuses.VOID
+    val isPartial = sale.status == SaleStatuses.PARTIAL
     var showQuickWaDialog by remember { mutableStateOf(false) }
 
     val waReceiptText = remember(saleWithItems, settings) {
@@ -164,13 +168,23 @@ fun SaleDetailModalDialog(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isVoid) StatusErrorBg else StatusSuccessBg)
+                            .background(
+                                when {
+                                    isVoid -> StatusErrorBg
+                                    isPartial -> StatusWarningBg
+                                    else -> StatusSuccessBg
+                                }
+                            )
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = if (isVoid) "Dibatalkan" else "Selesai",
+                            text = SaleStatuses.label(sale.status),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isVoid) StatusError else StatusSuccess
+                            color = when {
+                                isVoid -> StatusError
+                                isPartial -> StatusWarning
+                                else -> StatusSuccess
+                            }
                         )
                     }
                 }
@@ -186,6 +200,15 @@ fun SaleDetailModalDialog(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         DetailInfoRow("Tanggal & Jam", Formatters.formatDateTime(sale.createdAt))
+                        DetailInfoRow(
+                            "Status",
+                            SaleStatuses.label(sale.status),
+                            valueColor = when {
+                                isVoid -> StatusError
+                                isPartial -> StatusWarning
+                                else -> StatusSuccess
+                            }
+                        )
                         DetailInfoRow("Metode Bayar", PaymentMethods.label(sale.paymentMethod))
                         if (!sale.customerName.isNullOrBlank()) {
                             DetailInfoRow("Pelanggan", sale.customerName)
@@ -276,8 +299,58 @@ fun SaleDetailModalDialog(
                                 color = ForestGreen
                             )
                         }
-                        DetailInfoRow("Dibayar", Formatters.formatRupiah(sale.paidAmount), valueColor = MintText)
-                        if (sale.paymentMethod == PaymentMethods.TUNAI) {
+                        val payments = saleWithItems.payments.sortedBy { it.createdAt }
+                        val showPaymentBreakdown = payments.isNotEmpty() &&
+                            (payments.size > 1 || isPartial ||
+                                sale.paymentMethod == PaymentMethods.SPLIT ||
+                                sale.paymentMethod == PaymentMethods.DP)
+                        if (showPaymentBreakdown) {
+                            HorizontalDivider(color = ForestGreen.copy(alpha = 0.15f))
+                            Text(
+                                "Rincian Pembayaran",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MintText
+                            )
+                            payments.forEach { payment ->
+                                val kindSuffix = if (payment.kind == PaymentKinds.FULL) {
+                                    ""
+                                } else {
+                                    " (${PaymentKinds.label(payment.kind)})"
+                                }
+                                DetailInfoRow(
+                                    "${PaymentMethods.label(payment.method)}$kindSuffix",
+                                    Formatters.formatRupiah(payment.amount),
+                                    valueColor = MintText
+                                )
+                            }
+                            val sudahDibayar = payments.sumOf { it.amount }
+                            DetailInfoRow(
+                                "Sudah Dibayar",
+                                Formatters.formatRupiah(sudahDibayar),
+                                valueColor = MintText
+                            )
+                        } else {
+                            DetailInfoRow(
+                                if (isPartial) "Sudah Dibayar" else "Dibayar",
+                                Formatters.formatRupiah(sale.paidAmount),
+                                valueColor = MintText
+                            )
+                            if (isPartial && payments.isEmpty()) {
+                                Text(
+                                    "Rincian metode pembayaran tidak tercatat pada transaksi ini.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        if (isPartial) {
+                            DetailInfoRow(
+                                "Sisa Piutang",
+                                Formatters.formatRupiah(sale.remainingAmount),
+                                valueColor = StatusWarning
+                            )
+                        }
+                        if (sale.changeAmount > 0L) {
                             DetailInfoRow("Kembalian", Formatters.formatRupiah(sale.changeAmount), valueColor = MintText)
                         }
                     }
@@ -725,23 +798,24 @@ private fun ExpenseEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text("Sumber Dana", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(CashChannels.TUNAI to "Kas Tunai", CashChannels.NON_TUNAI to "QRIS/Transfer").forEach { (code, lbl) ->
-                        FilterChip(
+                        SelectableChip(
+                            label = lbl,
                             selected = channel == code,
                             onClick = { channel = code },
-                            label = { Text(lbl) },
                             modifier = Modifier.weight(1f).height(48.dp)
                         )
                     }
                 }
-                Text("Kategori", style = MaterialTheme.typography.labelLarge)
+                Text("Kategori", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(expenseCategories, key = { it.id }) { cat ->
-                        FilterChip(
+                        SelectableChip(
+                            label = cat.name,
                             selected = selectedCat?.id == cat.id,
                             onClick = { selectedCat = cat },
-                            label = { Text(cat.name) },
                             modifier = Modifier.height(48.dp)
                         )
                     }
@@ -929,6 +1003,12 @@ fun CashMutationDetailModalDialog(
                     ) {
                         DetailInfoRow("Arah Kas", if (isIn) "Uang Masuk" else "Uang Keluar")
                         DetailInfoRow("Kanal Kas", CashChannels.label(entry.channel))
+                        when (entry.type) {
+                            CashEntryTypes.MUTASI_MODAL_MASUK ->
+                                DetailInfoRow("Akun Terkait", "3-101 Modal Awal Pemilik")
+                            CashEntryTypes.MUTASI_PRIVE ->
+                                DetailInfoRow("Akun Terkait", "3-101 Modal (ambil pribadi)")
+                        }
                         DetailInfoRow("Tanggal & Jam", Formatters.formatDateTime(entry.createdAt))
                         if (!entry.referenceId.isNullOrBlank()) {
                             DetailInfoRow("Referensi", entry.referenceId)

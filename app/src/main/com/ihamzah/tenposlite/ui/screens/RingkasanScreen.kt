@@ -36,8 +36,6 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,10 +65,10 @@ import com.ihamzah.tenposlite.ui.components.AmountText
 import com.ihamzah.tenposlite.ui.components.KpiCard
 import com.ihamzah.tenposlite.ui.components.PinPromptDialog
 import com.ihamzah.tenposlite.ui.components.SectionCard
+import com.ihamzah.tenposlite.ui.components.SelectableChip
 import com.ihamzah.tenposlite.ui.components.TenPosHeader
 import com.ihamzah.tenposlite.ui.theme.BorderHairline
 import com.ihamzah.tenposlite.ui.theme.CanvasBg
-import com.ihamzah.tenposlite.ui.theme.CardWhite
 import com.ihamzah.tenposlite.ui.theme.ForestGreen
 import com.ihamzah.tenposlite.ui.theme.MintSoft
 import com.ihamzah.tenposlite.ui.theme.MintText
@@ -219,27 +217,15 @@ fun RingkasanScreen(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 listOf("Ringkasan" to "subtab_ringkasan", "Laba Rugi" to "subtab_laba_rugi").forEachIndexed { idx, (label, tag) ->
-                    val active = selectedSubTab == idx
-                    Surface(
+                    SelectableChip(
+                        label = label,
+                        selected = selectedSubTab == idx,
                         onClick = { selectedSubTab = idx },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (active) ForestGreen else Color.Transparent,
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
                             .testTag(tag)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                ),
-                                color = if (active) Color.White else TextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                    )
                 }
             }
         }
@@ -254,7 +240,8 @@ fun RingkasanScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(PeriodFilter.entries) { filter ->
                         val selected = periodFilter == filter
-                        FilterChip(
+                        SelectableChip(
+                            label = filter.label,
                             selected = selected,
                             onClick = {
                                 if (filter == PeriodFilter.CUSTOM) {
@@ -278,17 +265,6 @@ fun RingkasanScreen(
                                     onSetPeriod(filter)
                                 }
                             },
-                            label = { Text(filter.label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ForestGreen,
-                                selectedLabelColor = Color.White,
-                                containerColor = CardWhite
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = BorderHairline
-                            ),
                             modifier = Modifier.height(48.dp)
                         )
                     }
@@ -323,7 +299,7 @@ fun RingkasanScreen(
                             label = "Omzet Penjualan",
                             value = Formatters.formatRupiah(metrics.revenue),
                             icon = Icons.Rounded.TrendingUp,
-                            badgeText = "${metrics.txCount} transaksi lunas",
+                            badgeText = "${metrics.txCount} transaksi",
                             modifier = Modifier.weight(1f)
                         )
                         KpiCard(
@@ -382,6 +358,52 @@ fun RingkasanScreen(
                             badgeColor = if (metrics.hasIncompleteCostData || metrics.estimatedGrossProfit == null) StatusWarning else MintText,
                             modifier = Modifier.weight(1.35f)
                         )
+                    }
+                }
+            }
+
+            // Piutang DP belum lunas (semua waktu, akun 1-101)
+            if (metrics.totalReceivable > 0L) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = StatusWarningBg,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            StatusWarning.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_receivable_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Piutang Usaha (1-101)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    "${metrics.receivableCount} transaksi DP belum lunas — rincian di menu Keuangan.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Text(
+                                Formatters.formatRupiah(metrics.totalReceivable),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = StatusWarning
+                            )
+                        }
                     }
                 }
             }
@@ -445,7 +467,16 @@ fun RingkasanScreen(
             // Top 5 Products
             item {
                 SectionCard(modifier = Modifier.fillMaxWidth()) {
-                    Text("5 Produk Terlaris", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text(
+                        "5 Produk Terlaris (berdasarkan qty terjual)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        "Diurutkan dari qty terjual terbanyak pada periode ini.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                     Spacer(Modifier.height(10.dp))
                     if (metrics.topProducts.isEmpty()) {
                         Text(
@@ -484,16 +515,26 @@ fun RingkasanScreen(
                                         Text(stat.name, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                                         Text(
                                             "Terjual ${Formatters.formatQty(stat.qtySold)} ${stat.unit}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextSecondary
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = ForestGreen
                                         )
                                     }
                                 }
-                                AmountText(
-                                    amount = stat.revenue,
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = ForestGreen
-                                )
+                                Column(horizontalAlignment = Alignment.End) {
+                                    AmountText(
+                                        amount = stat.revenue,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        "nominal penjualan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
                             }
                             if (idx != metrics.topProducts.lastIndex) HorizontalDivider(color = BorderHairline)
                         }

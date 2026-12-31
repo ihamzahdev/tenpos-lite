@@ -68,6 +68,47 @@ interface TenPosDao {
     @Query("DELETE FROM products")
     suspend fun clearProducts()
 
+    @Query("SELECT COUNT(*) FROM products WHERE unit = :unit")
+    suspend fun countProductsWithUnit(unit: String): Int
+
+    // --- Product Units ---
+    @Query("SELECT * FROM product_units ORDER BY isDefault DESC, name ASC")
+    fun observeProductUnits(): Flow<List<ProductUnitEntity>>
+
+    @Query("SELECT * FROM product_units ORDER BY isDefault DESC, name ASC")
+    suspend fun getAllProductUnits(): List<ProductUnitEntity>
+
+    @Query("SELECT * FROM product_units WHERE id = :id LIMIT 1")
+    suspend fun getProductUnitById(id: Long): ProductUnitEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertProductUnits(units: List<ProductUnitEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertProductUnit(unit: ProductUnitEntity): Long
+
+    @Delete
+    suspend fun deleteProductUnit(unit: ProductUnitEntity)
+
+    @Query("DELETE FROM product_units")
+    suspend fun clearProductUnits()
+
+    // --- Sale Payments ---
+    @Query("SELECT * FROM sale_payments ORDER BY createdAt ASC, id ASC")
+    fun observeSalePayments(): Flow<List<SalePaymentEntity>>
+
+    @Query("SELECT * FROM sale_payments ORDER BY id ASC")
+    suspend fun getAllSalePayments(): List<SalePaymentEntity>
+
+    @Query("SELECT * FROM sale_payments WHERE saleId = :saleId ORDER BY id ASC")
+    suspend fun getPaymentsForSale(saleId: Long): List<SalePaymentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSalePayments(payments: List<SalePaymentEntity>)
+
+    @Query("DELETE FROM sale_payments")
+    suspend fun clearSalePayments()
+
     // --- Sales ---
     @Query("SELECT * FROM sales ORDER BY createdAt DESC")
     fun observeSales(): Flow<List<SaleEntity>>
@@ -86,9 +127,21 @@ interface TenPosDao {
 
     @Query(
         "UPDATE sales SET status = 'VOID', voidReason = :reason, voidedAt = :voidedAt, " +
-            "voidApprovedBy = :approvedBy WHERE id = :saleId AND status = 'PAID'"
+            "voidApprovedBy = :approvedBy WHERE id = :saleId AND status IN ('PAID', 'PARTIAL')"
     )
     suspend fun markSaleVoidIfPaid(saleId: Long, reason: String, voidedAt: Long, approvedBy: String): Int
+
+    // Pelunasan DP tepat satu kali: hanya transaksi PARTIAL yang berubah.
+    @Query(
+        "UPDATE sales SET status = 'PAID', paidAmount = :paidAmount, changeAmount = :changeAmount, " +
+            "paymentMethod = :paymentMethod WHERE id = :saleId AND status = 'PARTIAL'"
+    )
+    suspend fun markSaleSettled(
+        saleId: Long,
+        paidAmount: Long,
+        changeAmount: Long,
+        paymentMethod: String
+    ): Int
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertSale(sale: SaleEntity): Long
@@ -322,15 +375,15 @@ interface TenPosDao {
     @Transaction
     suspend fun completeSaleAtomic(
         cartItems: List<CartItem>,
-        paymentMethod: String,
-        paidAmount: Long,
+        payments: List<SalePaymentInput>,
+        cashTendered: Long,
+        isDp: Boolean,
         note: String,
         appliedDiscount: AppliedDiscount? = null,
         customerName: String? = null,
         customerPhone: String? = null,
         now: Long = System.currentTimeMillis()
     ): SaleWithItems {
-        CheckoutValidator.validatePaymentMethod(paymentMethod)
         val aggregated = CheckoutValidator.aggregateCart(cartItems)
         val allowNegativeStock = getStoreSettings()?.allowNegativeStock ?: false
 
@@ -352,9 +405,20 @@ interface TenPosDao {
         }
         val discountAmount = CheckoutValidator.discountAmount(subtotalAmount, appliedDiscount)
         val totalAmount = subtotalAmount - discountAmount
-        CheckoutValidator.validateCashPayment(paymentMethod, paidAmount, totalAmount)
-        val actualPaid = if (paymentMethod == PaymentMethods.TUNAI) paidAmount else totalAmount
-        val change = if (paymentMethod == PaymentMethods.TUNAI) actualPaid - totalAmount else 0L
+        // Split: total terpakai = tagihan. DP: diterima < tagihan, sisa piutang.
+        // Kembalian hanya dari tunai yang diserahkan di atas porsi tunai.
+        val change = CheckoutValidator.validatePayments(payments, cashTendered, totalAmount, isDp)
+        val actualPaid = payments.sumOf { it.amount }
+        if (isDp) {
+            require(!customerName.isNullOrBlank()) {
+                "Nama pelanggan wajib diisi untuk DP agar sisa tagihan tercatat."
+            }
+        }
+        val summaryMethod = when {
+            isDp -> PaymentMethods.DP
+            payments.size == 1 -> payments.first().method
+            else -> PaymentMethods.SPLIT
+        }
 
         // Nomor invoice dibuat di dalam transaksi yang sama dan dicek unik.
         val (startOfDay, endOfDay) = Formatters.dayBounds(now)
@@ -373,8 +437,8 @@ interface TenPosDao {
             totalAmount = totalAmount,
             paidAmount = actualPaid,
             changeAmount = change,
-            paymentMethod = paymentMethod,
-            status = SaleStatuses.PAID,
+            paymentMethod = summaryMethod,
+            status = if (isDp) SaleStatuses.PARTIAL else SaleStatuses.PAID,
             note = note,
             createdAt = now,
             subtotalAmount = subtotalAmount,
@@ -422,22 +486,106 @@ interface TenPosDao {
         }
         insertSaleItems(saleItems)
 
-        if (totalAmount > 0L) {
-            val channel = if (paymentMethod == PaymentMethods.TUNAI) CashChannels.TUNAI else CashChannels.NON_TUNAI
-            insertCashEntry(
-                CashEntryEntity(
-                    type = CashEntryTypes.PENJUALAN,
-                    direction = "IN",
-                    channel = channel,
-                    amount = totalAmount,
-                    description = "Penjualan $invoiceNumber (${PaymentMethods.label(paymentMethod)})",
-                    referenceId = invoiceNumber,
-                    createdAt = now
-                )
+        val paymentRows = payments.map {
+            SalePaymentEntity(
+                saleId = saleId,
+                method = it.method,
+                amount = it.amount,
+                kind = if (isDp) PaymentKinds.DP else PaymentKinds.FULL,
+                createdAt = now
             )
         }
+        insertSalePayments(paymentRows)
 
-        return SaleWithItems(sale = sale.copy(id = saleId), items = saleItems)
+        // Saldo kas hanya bertambah sebesar uang yang benar-benar diterima
+        // pada kejadian ini, dialokasikan per kanal (tunai vs QRIS/transfer).
+        // DP tidak menggelembungkan kas sebesar tagihan penuh.
+        payments.groupBy { PaymentMethods.channelOf(it.method) }.forEach { (channel, rows) ->
+            val amount = rows.sumOf { it.amount }
+            if (amount > 0L) {
+                val labels = rows.joinToString(" + ") { PaymentMethods.label(it.method) }
+                insertCashEntry(
+                    CashEntryEntity(
+                        type = CashEntryTypes.PENJUALAN,
+                        direction = "IN",
+                        channel = channel,
+                        amount = amount,
+                        description = if (isDp) {
+                            "DP penjualan $invoiceNumber ($labels), sisa piutang ${totalAmount - actualPaid}"
+                        } else {
+                            "Penjualan $invoiceNumber ($labels)"
+                        },
+                        referenceId = invoiceNumber,
+                        createdAt = now
+                    )
+                )
+            }
+        }
+
+        return SaleWithItems(sale = sale.copy(id = saleId), items = saleItems, payments = paymentRows)
+    }
+
+    /**
+     * Lunasi sisa DP. Kas hanya bertambah sebesar sisa yang diterima sekarang,
+     * jadi pendapatan/kas tidak dobel dengan DP awal.
+     */
+    @Transaction
+    suspend fun settleSaleAtomic(
+        saleId: Long,
+        payments: List<SalePaymentInput>,
+        cashTendered: Long,
+        now: Long = System.currentTimeMillis()
+    ): SaleWithItems {
+        val sale = getSaleById(saleId) ?: throw IllegalStateException("Transaksi tidak ditemukan.")
+        require(sale.status == SaleStatuses.PARTIAL) { "Transaksi ini tidak punya sisa DP." }
+        val remaining = sale.remainingAmount
+        require(remaining > 0L) { "Sisa tagihan sudah nol." }
+        val change = CheckoutValidator.validatePayments(payments, cashTendered, remaining, isDp = false)
+
+        val existing = getPaymentsForSale(saleId)
+        val allMethods = (existing.map { it.method } + payments.map { it.method }).distinct()
+        val summaryMethod = if (allMethods.size == 1) allMethods.first() else PaymentMethods.SPLIT
+        val updated = markSaleSettled(
+            saleId = saleId,
+            paidAmount = sale.paidAmount + remaining,
+            changeAmount = change,
+            paymentMethod = summaryMethod
+        )
+        require(updated == 1) { "Transaksi sudah dilunasi atau dibatalkan." }
+
+        val paymentRows = payments.map {
+            SalePaymentEntity(
+                saleId = saleId,
+                method = it.method,
+                amount = it.amount,
+                kind = PaymentKinds.PELUNASAN,
+                createdAt = now
+            )
+        }
+        insertSalePayments(paymentRows)
+        payments.groupBy { PaymentMethods.channelOf(it.method) }.forEach { (channel, rows) ->
+            val amount = rows.sumOf { it.amount }
+            if (amount > 0L) {
+                val labels = rows.joinToString(" + ") { PaymentMethods.label(it.method) }
+                insertCashEntry(
+                    CashEntryEntity(
+                        type = CashEntryTypes.PENJUALAN,
+                        direction = "IN",
+                        channel = channel,
+                        amount = amount,
+                        description = "Pelunasan DP ${sale.invoiceNumber} ($labels)",
+                        referenceId = sale.invoiceNumber,
+                        createdAt = now
+                    )
+                )
+            }
+        }
+        val fresh = getSaleById(saleId) ?: sale
+        return SaleWithItems(
+            sale = fresh,
+            items = getItemsForSale(saleId),
+            payments = getPaymentsForSale(saleId)
+        )
     }
 
     @Transaction
@@ -453,7 +601,7 @@ interface TenPosDao {
         if (sale.status == SaleStatuses.VOID) return
         val approver = approvedBy?.trim()?.takeIf { it.isNotBlank() } ?: "Owner"
 
-        // Tepat satu kali: hanya transaksi PAID yang bisa berubah menjadi VOID.
+        // Tepat satu kali: hanya transaksi PAID/PARTIAL yang bisa menjadi VOID.
         val updated = markSaleVoidIfPaid(saleId, cleanReason, now, approver)
         if (updated == 0) return
 
@@ -506,19 +654,35 @@ interface TenPosDao {
             }
         }
 
-        if (sale.totalAmount > 0L) {
-            val channel = if (sale.paymentMethod == PaymentMethods.TUNAI) CashChannels.TUNAI else CashChannels.NON_TUNAI
-            insertCashEntry(
-                CashEntryEntity(
-                    type = CashEntryTypes.VOID_PEMBALIK,
-                    direction = "OUT",
-                    channel = channel,
-                    amount = sale.totalAmount,
-                    description = "VOID ${sale.invoiceNumber} ($approver): $cleanReason",
-                    referenceId = sale.invoiceNumber,
-                    createdAt = now
+        // Pembalik kas per kanal sebesar uang yang benar-benar pernah
+        // diterima (split: per metode; DP belum lunas: hanya DP-nya).
+        // Data lama tanpa baris pembayaran memakai metode tunggal lama.
+        val receivedRows = getPaymentsForSale(saleId)
+        val receivedByChannel: Map<String, Long> = if (receivedRows.isNotEmpty()) {
+            receivedRows.groupBy { PaymentMethods.channelOf(it.method) }
+                .mapValues { (_, rows) -> rows.sumOf { it.amount } }
+        } else {
+            val received = sale.paidAmount.coerceIn(0L, sale.totalAmount)
+            if (received > 0L) {
+                mapOf(PaymentMethods.channelOf(sale.paymentMethod) to received)
+            } else {
+                emptyMap()
+            }
+        }
+        receivedByChannel.forEach { (channel, amount) ->
+            if (amount > 0L) {
+                insertCashEntry(
+                    CashEntryEntity(
+                        type = CashEntryTypes.VOID_PEMBALIK,
+                        direction = "OUT",
+                        channel = channel,
+                        amount = amount,
+                        description = "VOID ${sale.invoiceNumber} ($approver): $cleanReason",
+                        referenceId = sale.invoiceNumber,
+                        createdAt = now
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -800,6 +964,8 @@ interface TenPosDao {
         promos: List<PromoEntity> = emptyList(),
         customers: List<CustomerEntity> = emptyList(),
         coaAccounts: List<CoaAccountEntity> = emptyList(),
+        salePayments: List<SalePaymentEntity> = emptyList(),
+        productUnits: List<ProductUnitEntity> = emptyList(),
         restoreLog: BackupHistoryEntity
     ) {
         clearCategories()
@@ -815,6 +981,8 @@ interface TenPosDao {
         clearPromos()
         clearCustomers()
         clearCoaAccounts()
+        clearSalePayments()
+        clearProductUnits()
 
         if (categories.isNotEmpty()) insertCategories(categories)
         if (products.isNotEmpty()) insertProducts(products)
@@ -829,6 +997,8 @@ interface TenPosDao {
         if (promos.isNotEmpty()) insertPromos(promos)
         if (customers.isNotEmpty()) insertCustomers(customers)
         if (coaAccounts.isNotEmpty()) insertCoaAccounts(coaAccounts)
+        if (salePayments.isNotEmpty()) insertSalePayments(salePayments)
+        if (productUnits.isNotEmpty()) insertProductUnits(productUnits)
         insertBackupHistory(restoreLog)
     }
 }

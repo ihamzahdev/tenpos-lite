@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contacts
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.rounded.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -88,17 +88,21 @@ import com.ihamzah.tenposlite.data.AppliedDiscount
 import com.ihamzah.tenposlite.data.CartItem
 import com.ihamzah.tenposlite.data.CustomerEntity
 import com.ihamzah.tenposlite.data.DiscountTypes
+import com.ihamzah.tenposlite.data.PaymentKinds
 import com.ihamzah.tenposlite.data.PaymentMethods
 import com.ihamzah.tenposlite.data.PrintMethods
 import com.ihamzah.tenposlite.data.ProductUnits
 import com.ihamzah.tenposlite.data.PromoEntity
 import com.ihamzah.tenposlite.data.SaleEntity
+import com.ihamzah.tenposlite.data.SalePaymentEntity
+import com.ihamzah.tenposlite.data.SalePaymentInput
 import com.ihamzah.tenposlite.data.SaleItemEntity
 import com.ihamzah.tenposlite.data.SaleStatuses
 import com.ihamzah.tenposlite.data.SaleWithItems
 import com.ihamzah.tenposlite.data.StoreSettingsEntity
 import com.ihamzah.tenposlite.data.UserRoles
 import com.ihamzah.tenposlite.ui.components.AmountText
+import com.ihamzah.tenposlite.ui.components.SelectableChip
 import com.ihamzah.tenposlite.ui.components.ThousandSeparatorVisualTransformation
 import com.ihamzah.tenposlite.ui.theme.AccentOrange
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeSoft
@@ -113,6 +117,8 @@ import com.ihamzah.tenposlite.ui.theme.StatusError
 import com.ihamzah.tenposlite.ui.theme.StatusErrorBg
 import com.ihamzah.tenposlite.ui.theme.StatusSuccess
 import com.ihamzah.tenposlite.ui.theme.StatusSuccessBg
+import com.ihamzah.tenposlite.ui.theme.StatusWarning
+import com.ihamzah.tenposlite.ui.theme.StatusWarningBg
 import com.ihamzah.tenposlite.ui.theme.SurfaceMuted
 import com.ihamzah.tenposlite.ui.theme.TextPrimary
 import com.ihamzah.tenposlite.ui.theme.TextSecondary
@@ -141,6 +147,276 @@ private fun DashedReceiptDivider(modifier: Modifier = Modifier) {
     }
 }
 
+/** Label metode yang pendek untuk rincian pembayaran. */
+private fun paymentMethodShortLabel(code: String): String = when (code) {
+    PaymentMethods.TUNAI -> "Tunai"
+    PaymentMethods.QRIS -> "QRIS"
+    PaymentMethods.TRANSFER -> "Transfer"
+    else -> PaymentMethods.label(code)
+}
+
+/** Badge status transaksi: Lunas / DP-Belum Lunas (sisa) / Dibatalkan. */
+@Composable
+private fun SaleStatusBadge(sale: SaleEntity, modifier: Modifier = Modifier) {
+    val (bg, fg, label) = when (sale.status) {
+        SaleStatuses.VOID -> Triple(StatusErrorBg, StatusError, "Dibatalkan")
+        SaleStatuses.PARTIAL -> Triple(
+            StatusWarningBg,
+            StatusWarning,
+            "DP • Belum Lunas • Sisa ${Formatters.formatRupiah(sale.remainingAmount)}"
+        )
+        else -> Triple(StatusSuccessBg, StatusSuccess, "Lunas")
+    }
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/** Pilihan satu metode bayar; yang terpilih hijau penuh, teks putih + centang. */
+@Composable
+private fun PaymentMethodRow(
+    selectedMethod: String,
+    onSelect: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf(
+            Triple(PaymentMethods.TUNAI, "Tunai", Icons.Rounded.Payments),
+            Triple(PaymentMethods.QRIS, "QRIS", Icons.Rounded.QrCode2),
+            Triple(PaymentMethods.TRANSFER, "Transfer", Icons.Rounded.AccountBalance)
+        ).forEach { (code, label, icon) ->
+            val selected = selectedMethod == code
+            Surface(
+                onClick = { onSelect(code) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) ForestGreen else CardWhite,
+                border = BorderStroke(
+                    if (selected) 2.dp else 1.dp,
+                    if (selected) ForestGreen else BorderHairline
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(52.dp)
+                    .testTag("pay_method_$code")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                ) {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = if (selected) Color.White else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        ),
+                        color = if (selected) Color.White else TextPrimary,
+                        maxLines = 1
+                    )
+                    if (selected) {
+                        Spacer(Modifier.width(2.dp))
+                        Icon(
+                            Icons.Rounded.Check,
+                            contentDescription = "Terpilih",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Field nominal Rupiah dengan pemisah ribuan. */
+@Composable
+private fun MoneyInputField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    isError: Boolean = false
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(it.filter(Char::isDigit).take(12)) },
+        label = { Text(label) },
+        prefix = { Text("Rp ", fontWeight = FontWeight.Bold, color = ForestGreen) },
+        visualTransformation = remember { ThousandSeparatorVisualTransformation() },
+        textStyle = MaterialTheme.typography.titleLarge.copy(
+            fontFeatureSettings = "tnum",
+            fontWeight = FontWeight.Bold
+        ),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        singleLine = true,
+        isError = isError,
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = ForestGreen,
+            unfocusedBorderColor = BorderHairline
+        ),
+        modifier = modifier.fillMaxWidth()
+    )
+}
+
+/**
+ * Uang tunai yang diserahkan untuk porsi tunai sebesar [dueAmount],
+ * lengkap dengan pill nominal cepat dan tampilan kembalian/kurang.
+ */
+@Composable
+private fun CashTenderedSection(
+    label: String,
+    cashInput: String,
+    onCashInputChange: (String) -> Unit,
+    dueAmount: Long,
+    inputTestTag: String? = null
+) {
+    val tendered = Formatters.parseRupiahInput(cashInput) ?: 0L
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        MoneyInputField(
+            label = label,
+            value = cashInput,
+            onValueChange = onCashInputChange,
+            isError = tendered < dueAmount,
+            modifier = if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("Pas" to dueAmount, "20rb" to 20_000L, "50rb" to 50_000L, "100rb" to 100_000L)
+                .forEach { (lbl, amt) ->
+                    val isActive = tendered == amt && amt > 0L
+                    Surface(
+                        onClick = { onCashInputChange(amt.toString()) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isActive) ForestGreen else CardWhite,
+                        border = BorderStroke(1.dp, if (isActive) ForestGreen else BorderHairline),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = lbl,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (isActive) Color.White else TextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+        }
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (tendered >= dueAmount) MintSoft else StatusErrorBg,
+            border = BorderStroke(
+                1.dp,
+                if (tendered >= dueAmount) ForestGreen.copy(alpha = 0.25f) else StatusError.copy(alpha = 0.3f)
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    if (tendered >= dueAmount) "Kembalian" else "Kurang Bayar",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (tendered >= dueAmount) MintText else StatusError
+                )
+                AmountText(
+                    amount = if (tendered >= dueAmount) tendered - dueAmount else dueAmount - tendered,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 22.sp
+                    ),
+                    color = if (tendered >= dueAmount) ForestGreen else StatusError
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Baris rincian pembayaran per metode. Bila baris pembayaran kosong
+ * (transaksi lama), tampilkan metode tunggal dari ringkasan penjualan.
+ */
+@Composable
+private fun PaymentBreakdownRows(
+    sale: SaleEntity,
+    payments: List<SalePaymentEntity>,
+    mono: Boolean = false
+) {
+    val labelStyle = if (mono) {
+        MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono)
+    } else {
+        MaterialTheme.typography.bodySmall
+    }
+    if (payments.isNotEmpty()) {
+        payments.forEach { payment ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (payment.kind == PaymentKinds.FULL) {
+                        paymentMethodShortLabel(payment.method)
+                    } else {
+                        "${paymentMethodShortLabel(payment.method)} (${PaymentKinds.label(payment.kind)})"
+                    },
+                    style = labelStyle,
+                    color = TextSecondary
+                )
+                Text(
+                    Formatters.formatRupiah(payment.amount),
+                    style = labelStyle.copy(fontWeight = FontWeight.SemiBold),
+                    color = TextPrimary
+                )
+            }
+        }
+    } else if (sale.paymentMethod in PaymentMethods.ALL) {
+        val applied = if (sale.paymentMethod == PaymentMethods.TUNAI) {
+            (sale.paidAmount - sale.changeAmount).coerceAtLeast(0L)
+        } else {
+            sale.paidAmount
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(paymentMethodShortLabel(sale.paymentMethod), style = labelStyle, color = TextSecondary)
+            Text(
+                Formatters.formatRupiah(applied),
+                style = labelStyle.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary
+            )
+        }
+    }
+}
+
 @Composable
 fun CheckoutModalDialog(
     cartItems: List<CartItem>,
@@ -152,7 +428,7 @@ fun CheckoutModalDialog(
     onUpdateQty: (Long, Double) -> Unit,
     onClearCart: () -> Unit,
     onSaveCustomer: (CustomerEntity, (CustomerEntity) -> Unit) -> Unit,
-    onConfirmPayment: (String, Long, String, AppliedDiscount?, String?, String?) -> Unit,
+    onConfirmPayment: (List<SalePaymentInput>, Long, Boolean, String, AppliedDiscount?, String?, String?) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -190,6 +466,8 @@ fun CheckoutModalDialog(
 
     // Customer state
     var selectedCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
+    var manualCustomerName by remember { mutableStateOf("") }
+    var manualCustomerPhone by remember { mutableStateOf("") }
     var showCustomerPicker by remember { mutableStateOf(false) }
     var showCustomerEditor by remember { mutableStateOf(false) }
 
@@ -222,18 +500,51 @@ fun CheckoutModalDialog(
         }
     }
 
+    // Cara bayar: LUNAS (satu metode), SPLIT (beberapa metode), DP (sebagian).
+    var payMode by remember { mutableStateOf("LUNAS") }
     var paymentMethod by remember { mutableStateOf(PaymentMethods.TUNAI) }
     var cashInput by remember(total) { mutableStateOf(total.toString()) }
+    var splitTunaiText by remember { mutableStateOf("") }
+    var splitQrisText by remember { mutableStateOf("") }
+    var splitTransferText by remember { mutableStateOf("") }
+    var splitCashInput by remember { mutableStateOf("") }
+    var dpAmountText by remember { mutableStateOf("") }
+    var dpCashInput by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
 
     val paidAmount = Formatters.parseRupiahInput(cashInput) ?: 0L
-    val changeAmount = (paidAmount - total).coerceAtLeast(0L)
+
+    val splitAmounts = listOf(
+        PaymentMethods.TUNAI to (Formatters.parseRupiahInput(splitTunaiText) ?: 0L),
+        PaymentMethods.QRIS to (Formatters.parseRupiahInput(splitQrisText) ?: 0L),
+        PaymentMethods.TRANSFER to (Formatters.parseRupiahInput(splitTransferText) ?: 0L)
+    )
+    val splitPayments = splitAmounts
+        .filter { it.second > 0L }
+        .map { SalePaymentInput(it.first, it.second) }
+    val splitTotal = splitPayments.sumOf { it.amount }
+    val splitCashApplied = splitAmounts.first().second
+    val splitCashTendered = Formatters.parseRupiahInput(splitCashInput) ?: 0L
+
+    val dpAmount = Formatters.parseRupiahInput(dpAmountText) ?: 0L
+    val dpRemaining = (total - dpAmount).coerceAtLeast(0L)
+    val dpCashTendered = Formatters.parseRupiahInput(dpCashInput) ?: 0L
+
+    // Nama manual hanya dipakai untuk DP; Lunas/Split memakai pelanggan terpilih.
+    val effectiveCustomerName = selectedCustomer?.name
+        ?: if (payMode == "DP") manualCustomerName.trim().ifBlank { null } else null
+    val effectiveCustomerPhone = selectedCustomer?.phone
+        ?: if (payMode == "DP") manualCustomerPhone.trim().ifBlank { null } else null
+
     // QRIS/Transfer hanya pilihan metode: tanpa gambar QRIS, nomor rekening,
     // dan checklist penerimaan, supaya transaksi cepat selesai.
-    val canSubmit = !isCheckingOut && cartItems.isNotEmpty() && when (paymentMethod) {
-        PaymentMethods.TUNAI -> paidAmount >= total
-        PaymentMethods.QRIS, PaymentMethods.TRANSFER -> true
-        else -> false
+    val canSubmit = !isCheckingOut && cartItems.isNotEmpty() && total > 0L && when (payMode) {
+        "SPLIT" -> splitTotal == total &&
+            (splitCashApplied == 0L || splitCashTendered >= splitCashApplied)
+        "DP" -> dpAmount >= 1L && dpAmount < total &&
+            !effectiveCustomerName.isNullOrBlank() &&
+            (paymentMethod != PaymentMethods.TUNAI || dpCashTendered >= dpAmount)
+        else -> paymentMethod != PaymentMethods.TUNAI || paidAmount >= total
     }
 
     Dialog(
@@ -417,19 +728,19 @@ fun CheckoutModalDialog(
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
+                            SelectableChip(
+                                label = "Diskon Manual",
                                 selected = discountTab == "MANUAL",
                                 onClick = { discountTab = if (discountTab == "MANUAL") "NONE" else "MANUAL" },
-                                label = { Text("Diskon Manual") },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("discount_tab_manual")
                             )
-                            FilterChip(
+                            SelectableChip(
+                                label = "Pilih Promo (${activePromos.size})",
                                 selected = discountTab == "PROMO",
                                 onClick = { discountTab = if (discountTab == "PROMO") "NONE" else "PROMO" },
-                                label = { Text("Pilih Promo (${activePromos.size})") },
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
@@ -447,15 +758,15 @@ fun CheckoutModalDialog(
                                     Surface(
                                         onClick = { manualType = code; manualValueText = "" },
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (isSel) AccentOrangeSoft else SurfaceMuted,
-                                        border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) AccentOrange else BorderHairline),
+                                        color = if (isSel) ForestGreen else SurfaceMuted,
+                                        border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) ForestGreen else BorderHairline),
                                         modifier = Modifier.size(48.dp)
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
                                                 lbl,
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isSel) AccentOrangeText else TextPrimary
+                                                color = if (isSel) Color.White else TextPrimary
                                             )
                                         }
                                     }
@@ -526,6 +837,15 @@ fun CheckoutModalDialog(
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = if (meetsMin) AccentOrangeText else StatusError
                                                     )
+                                                }
+                                                if (isSelected) {
+                                                    Icon(
+                                                        Icons.Rounded.Check,
+                                                        contentDescription = "Promo terpilih",
+                                                        tint = AccentOrangeText,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
                                                 }
                                                 val badge = if (promo.discountType == DiscountTypes.PERCENT) "${promo.discountValue}%" else Formatters.formatRupiah(promo.discountValue)
                                                 Text(
@@ -608,134 +928,210 @@ fun CheckoutModalDialog(
                     }
                 }
 
-                // Payment Methods
-                Text("Metode Pembayaran", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                // Cara Bayar: Lunas / Split / DP
+                Text("Cara Bayar", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                if (total <= 0L) {
+                    Text(
+                        "Total tagihan Rp0. Periksa harga produk atau diskon sebelum melanjutkan.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = StatusError
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf(
-                        Triple(PaymentMethods.TUNAI, "Tunai", Icons.Rounded.Payments),
-                        Triple(PaymentMethods.QRIS, "QRIS", Icons.Rounded.QrCode2),
-                        Triple(PaymentMethods.TRANSFER, "Transfer", Icons.Rounded.AccountBalance)
-                    ).forEach { (code, label, icon) ->
-                        val selected = paymentMethod == code
-                        Surface(
-                            onClick = { paymentMethod = code },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MintSoft else CardWhite,
-                            border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) ForestGreen else BorderHairline),
+                    listOf("LUNAS" to "Lunas", "SPLIT" to "Split", "DP" to "DP").forEach { (mode, label) ->
+                        SelectableChip(
+                            label = label,
+                            selected = payMode == mode,
+                            onClick = { payMode = mode },
                             modifier = Modifier
                                 .weight(1f)
-                                .height(52.dp)
-                                .testTag("pay_method_$code")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center,
-                                modifier = Modifier.padding(horizontal = 6.dp)
-                            ) {
-                                Icon(icon, contentDescription = null, tint = if (selected) ForestGreen else TextSecondary, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) MintText else TextPrimary)
-                            }
-                        }
+                                .height(48.dp)
+                                .testTag("pay_mode_${mode.lowercase()}")
+                        )
                     }
                 }
 
-                // Payment Method Detail
-                when (paymentMethod) {
-                    PaymentMethods.TUNAI -> {
-                        OutlinedTextField(
-                            value = cashInput,
-                            onValueChange = { cashInput = it.filter(Char::isDigit).take(12) },
-                            label = { Text("Uang Dibayar (Rp)") },
-                            prefix = { Text("Rp ", fontWeight = FontWeight.Bold, color = ForestGreen) },
-                            visualTransformation = remember { ThousandSeparatorVisualTransformation() },
-                            textStyle = MaterialTheme.typography.titleLarge.copy(
-                                fontFeatureSettings = "tnum",
-                                fontWeight = FontWeight.Bold
-                            ),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            isError = paidAmount < total,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ForestGreen,
-                                unfocusedBorderColor = BorderHairline
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("cash_paid_input")
+                when (payMode) {
+                    "SPLIT" -> {
+                        Text(
+                            "Isi nominal tiap metode. Jumlahnya harus sama dengan total tagihan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
                         )
-                        // Quick Nominal Pills with crisp thin border
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        MoneyInputField(
+                            label = "Tunai (Rp)",
+                            value = splitTunaiText,
+                            onValueChange = { splitTunaiText = it },
+                            modifier = Modifier.testTag("split_tunai_input")
+                        )
+                        MoneyInputField(
+                            label = "QRIS (Rp)",
+                            value = splitQrisText,
+                            onValueChange = { splitQrisText = it },
+                            modifier = Modifier.testTag("split_qris_input")
+                        )
+                        MoneyInputField(
+                            label = "Transfer (Rp)",
+                            value = splitTransferText,
+                            onValueChange = { splitTransferText = it },
+                            modifier = Modifier.testTag("split_transfer_input")
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                splitTotal == total -> MintSoft
+                                splitTotal > total -> StatusErrorBg
+                                else -> StatusWarningBg
+                            },
+                            border = BorderStroke(1.dp, BorderHairline),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            listOf("Pas" to total, "20rb" to 20_000L, "50rb" to 50_000L, "100rb" to 100_000L).forEach { (lbl, amt) ->
-                                val isActive = paidAmount == amt
-                                Surface(
-                                    onClick = { cashInput = amt.toString() },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isActive) AccentOrangeSoft else CardWhite,
-                                    border = BorderStroke(
-                                        width = if (isActive) 1.5.dp else 1.dp,
-                                        color = if (isActive) AccentOrange else BorderHairline
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = lbl,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.Bold,
-                                                fontFeatureSettings = "tnum"
-                                            ),
-                                            color = if (isActive) Color(0xFF9A4E0B) else TextPrimary,
-                                            maxLines = 1
-                                        )
-                                    }
+                                    Text("Terisi", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                    Text(
+                                        "${Formatters.formatRupiah(splitTotal)} dari ${Formatters.formatRupiah(total)}",
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        color = TextPrimary
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        when {
+                                            splitTotal == total -> "Sudah pas"
+                                            splitTotal > total -> "Lebih"
+                                            else -> "Sisa"
+                                        },
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = when {
+                                            splitTotal == total -> MintText
+                                            splitTotal > total -> StatusError
+                                            else -> StatusWarning
+                                        }
+                                    )
+                                    AmountText(
+                                        amount = kotlin.math.abs(total - splitTotal),
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = when {
+                                            splitTotal == total -> ForestGreen
+                                            splitTotal > total -> StatusError
+                                            else -> StatusWarning
+                                        }
+                                    )
                                 }
                             }
                         }
-                        // Large Prominent Kembalian Display
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (paidAmount >= total) MintSoft else StatusErrorBg,
-                            border = BorderStroke(
-                                1.dp,
-                                if (paidAmount >= total) ForestGreen.copy(alpha = 0.25f) else StatusError.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    if (paidAmount >= total) "Kembalian" else "Kurang Bayar",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (paidAmount >= total) MintText else StatusError
-                                )
-                                AmountText(
-                                    amount = if (paidAmount >= total) changeAmount else total - paidAmount,
-                                    style = MaterialTheme.typography.headlineSmall.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 22.sp
-                                    ),
-                                    color = if (paidAmount >= total) ForestGreen else StatusError
-                                )
-                            }
+                        if (splitCashApplied > 0L) {
+                            CashTenderedSection(
+                                label = "Uang Tunai Diserahkan (Rp)",
+                                cashInput = splitCashInput,
+                                onCashInputChange = { splitCashInput = it },
+                                dueAmount = splitCashApplied,
+                                inputTestTag = "split_cash_tendered_input"
+                            )
                         }
                     }
-                    // QRIS/Transfer: tanpa detail, langsung bisa selesai.
-                    else -> Unit
+                    "DP" -> {
+                        Text("Metode DP", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        PaymentMethodRow(
+                            selectedMethod = paymentMethod,
+                            onSelect = { paymentMethod = it }
+                        )
+                        MoneyInputField(
+                            label = "Nominal DP (Rp)",
+                            value = dpAmountText,
+                            onValueChange = { dpAmountText = it },
+                            isError = dpAmount >= total && total > 0L,
+                            modifier = Modifier.testTag("dp_amount_input")
+                        )
+                        when {
+                            dpAmount <= 0L -> Text(
+                                "Isi nominal DP. Sisanya tercatat sebagai piutang pelanggan.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            dpAmount >= total -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    "DP harus lebih kecil dari total tagihan. Untuk bayar penuh gunakan Lunas.",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = StatusError
+                                )
+                                TextButton(
+                                    onClick = { payMode = "LUNAS" },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Pindah ke Lunas", color = ForestGreen, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            else -> Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = StatusWarningBg,
+                                border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Sisa Piutang",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = StatusWarning
+                                    )
+                                    AmountText(
+                                        amount = dpRemaining,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = StatusWarning
+                                    )
+                                }
+                            }
+                        }
+                        if (paymentMethod == PaymentMethods.TUNAI && dpAmount >= 1L && dpAmount < total) {
+                            CashTenderedSection(
+                                label = "Uang Tunai Diserahkan (Rp)",
+                                cashInput = dpCashInput,
+                                onCashInputChange = { dpCashInput = it },
+                                dueAmount = dpAmount,
+                                inputTestTag = "dp_cash_tendered_input"
+                            )
+                        }
+                    }
+                    else -> {
+                        Text("Metode Pembayaran", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        PaymentMethodRow(
+                            selectedMethod = paymentMethod,
+                            onSelect = { paymentMethod = it }
+                        )
+                        if (paymentMethod == PaymentMethods.TUNAI) {
+                            CashTenderedSection(
+                                label = "Uang Dibayar (Rp)",
+                                cashInput = cashInput,
+                                onCashInputChange = { cashInput = it },
+                                dueAmount = total,
+                                inputTestTag = "cash_paid_input"
+                            )
+                        }
+                        // QRIS/Transfer: tanpa detail, langsung bisa selesai.
+                    }
                 }
 
-                // Pelanggan (Opsional)
+                // Pelanggan: opsional untuk Lunas/Split, wajib nama untuk DP
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = SurfaceMuted,
@@ -746,7 +1142,11 @@ fun CheckoutModalDialog(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Pelanggan (Opsional)", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Text(
+                            if (payMode == "DP") "Pelanggan (Wajib untuk DP)" else "Pelanggan (Opsional)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary
+                        )
                         val selCust = selectedCustomer
                         if (selCust != null) {
                             Surface(
@@ -831,6 +1231,28 @@ fun CheckoutModalDialog(
                     }
                 }
 
+                if (payMode == "DP" && selectedCustomer == null) {
+                    OutlinedTextField(
+                        value = manualCustomerName,
+                        onValueChange = { manualCustomerName = it },
+                        label = { Text("Nama pelanggan (wajib)") },
+                        placeholder = { Text("Atau pilih dari daftar/kontak di atas") },
+                        singleLine = true,
+                        isError = manualCustomerName.isBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dp_customer_name_input")
+                    )
+                    OutlinedTextField(
+                        value = manualCustomerPhone,
+                        onValueChange = { manualCustomerPhone = it },
+                        label = { Text("No. HP pelanggan (opsional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
@@ -857,13 +1279,24 @@ fun CheckoutModalDialog(
                     }
                     Button(
                         onClick = {
+                            val payments = when (payMode) {
+                                "SPLIT" -> splitPayments
+                                "DP" -> listOf(SalePaymentInput(paymentMethod, dpAmount))
+                                else -> listOf(SalePaymentInput(paymentMethod, total))
+                            }
+                            val cashTendered = when (payMode) {
+                                "SPLIT" -> if (splitCashApplied > 0L) splitCashTendered else 0L
+                                "DP" -> if (paymentMethod == PaymentMethods.TUNAI) dpCashTendered else 0L
+                                else -> if (paymentMethod == PaymentMethods.TUNAI) paidAmount else 0L
+                            }
                             onConfirmPayment(
-                                paymentMethod,
-                                if (paymentMethod == PaymentMethods.TUNAI) paidAmount else total,
+                                payments,
+                                cashTendered,
+                                payMode == "DP",
                                 note,
                                 appliedDiscount,
-                                selectedCustomer?.name,
-                                selectedCustomer?.phone
+                                effectiveCustomerName,
+                                effectiveCustomerPhone
                             )
                         },
                         enabled = canSubmit,
@@ -882,7 +1315,15 @@ fun CheckoutModalDialog(
                         if (isCheckingOut) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
                         } else {
-                            Text("Selesaikan Transaksi", fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                when (payMode) {
+                                    "DP" -> "Simpan DP"
+                                    "SPLIT" -> "Selesaikan Split"
+                                    else -> "Selesaikan Transaksi"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -941,7 +1382,7 @@ fun ReceiptSuccessDialog(
 
     // Trigger Auto-Print and/or Auto-WA once when enabled for new completed sales
     LaunchedEffect(state.saleWithItems.sale.invoiceNumber, state.isCopy) {
-        if (!state.isCopy && sale.status == SaleStatuses.PAID) {
+        if (!state.isCopy && SaleStatuses.isSale(sale.status)) {
             if (settings.autoPrintReceipt) {
                 onPrintReceipt(state.saleWithItems, false)
             }
@@ -974,11 +1415,14 @@ fun ReceiptSuccessDialog(
                     text = when {
                         sale.status == SaleStatuses.VOID -> "Struk Transaksi Dibatalkan"
                         state.isCopy -> "Salinan Struk"
+                        sale.status == SaleStatuses.PARTIAL -> "DP Berhasil Dicatat!"
                         else -> "Transaksi Berhasil!"
                     },
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary
                 )
+
+                SaleStatusBadge(sale = sale)
 
                 // Realistic Thermal Paper Receipt Card
                 Surface(
@@ -1059,7 +1503,15 @@ fun ReceiptSuccessDialog(
                         }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Bayar", style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono), color = TextSecondary)
-                            Text(PaymentMethods.label(sale.paymentMethod), style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.SemiBold), color = TextPrimary)
+                            Text(
+                                if (sale.paymentMethod in PaymentMethods.ALL) {
+                                    paymentMethodShortLabel(sale.paymentMethod)
+                                } else {
+                                    PaymentMethods.label(sale.paymentMethod)
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
                         }
                         if (!sale.customerName.isNullOrBlank()) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1133,11 +1585,42 @@ fun ReceiptSuccessDialog(
                                 color = ForestGreen
                             )
                         }
-                        if (sale.paymentMethod == PaymentMethods.TUNAI) {
+                        PaymentBreakdownRows(
+                            sale = sale,
+                            payments = state.saleWithItems.payments,
+                            mono = true
+                        )
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Sudah Dibayar", style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono), color = TextSecondary)
+                            Text(
+                                Formatters.formatRupiah(
+                                    if (state.saleWithItems.payments.isNotEmpty()) {
+                                        state.saleWithItems.payments.sumOf { it.amount }
+                                    } else if (sale.paymentMethod == PaymentMethods.TUNAI) {
+                                        (sale.paidAmount - sale.changeAmount).coerceAtLeast(0L)
+                                    } else {
+                                        sale.paidAmount
+                                    }
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                        }
+                        if (sale.remainingAmount > 0L) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Dibayar", style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono), color = TextSecondary)
-                                Text(Formatters.formatRupiah(sale.paidAmount), style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono))
+                                Text(
+                                    "Sisa Piutang",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold),
+                                    color = StatusWarning
+                                )
+                                Text(
+                                    Formatters.formatRupiah(sale.remainingAmount),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold),
+                                    color = StatusWarning
+                                )
                             }
+                        }
+                        if (sale.changeAmount > 0L) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text("Kembali", style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono), color = TextSecondary)
                                 Text(Formatters.formatRupiah(sale.changeAmount), style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold))
@@ -1305,13 +1788,17 @@ fun SalesHistoryModalDialog(
     onReprint: (Long) -> Unit,
     onVoid: (Long, String) -> Unit,
     onVoidWithOwnerPin: (Long, String, String) -> Boolean,
-    onNotify: (String) -> Unit
+    onNotify: (String) -> Unit,
+    salePayments: List<SalePaymentEntity> = emptyList(),
+    isSettling: Boolean = false,
+    onSettleSale: (Long, List<SalePaymentInput>, Long, () -> Unit) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     var pendingVoidSale by remember { mutableStateOf<SaleEntity?>(null) }
     var ownerApprovalTarget by remember { mutableStateOf<SaleEntity?>(null) }
     var voidReason by remember { mutableStateOf("") }
     var quickWaTarget by remember { mutableStateOf<SaleWithItems?>(null) }
+    var settleTarget by remember { mutableStateOf<SaleEntity?>(null) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1355,6 +1842,8 @@ fun SalesHistoryModalDialog(
                         items(sales, key = { it.id }) { sale ->
                             val itemsCount = saleItems.count { it.saleId == sale.id }
                             val isVoid = sale.status == SaleStatuses.VOID
+                            val isPartial = sale.status == SaleStatuses.PARTIAL
+                            val paymentsForSale = salePayments.filter { it.saleId == sale.id }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isVoid) StatusErrorBg.copy(alpha = 0.35f) else SurfaceMuted,
@@ -1372,21 +1861,19 @@ fun SalesHistoryModalDialog(
                                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
                                             color = TextPrimary
                                         )
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(if (isVoid) StatusErrorBg else StatusSuccessBg)
-                                                .padding(horizontal = 8.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                if (isVoid) "Dibatalkan" else "LUNAS",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (isVoid) StatusError else StatusSuccess
-                                            )
-                                        }
+                                        SaleStatusBadge(sale = sale)
                                     }
                                     Text(
-                                        "${Formatters.formatDateTime(sale.createdAt)} • ${PaymentMethods.label(sale.paymentMethod)} • $itemsCount item",
+                                        "${Formatters.formatDateTime(sale.createdAt)} • " +
+                                            (if (paymentsForSale.isNotEmpty()) {
+                                                paymentsForSale.map { paymentMethodShortLabel(it.method) }
+                                                    .distinct().joinToString(" + ")
+                                            } else if (sale.paymentMethod in PaymentMethods.ALL) {
+                                                paymentMethodShortLabel(sale.paymentMethod)
+                                            } else {
+                                                PaymentMethods.label(sale.paymentMethod)
+                                            }) +
+                                            " • $itemsCount item",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -1437,11 +1924,50 @@ fun SalesHistoryModalDialog(
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                         color = if (isVoid) StatusError else ForestGreen
                                     )
+                                    if (paymentsForSale.isNotEmpty() || isPartial) {
+                                        PaymentBreakdownRows(sale = sale, payments = paymentsForSale)
+                                    }
+                                    if (isPartial) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                "Sudah dibayar ${Formatters.formatRupiah(sale.paidAmount)}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
+                                            )
+                                            Text(
+                                                "Sisa ${Formatters.formatRupiah(sale.remainingAmount)}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                                color = StatusWarning
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { settleTarget = sale },
+                                            enabled = !isSettling,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = ForestGreen,
+                                                contentColor = Color.White
+                                            ),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("history_settle_button_${sale.id}")
+                                        ) {
+                                            Text(
+                                                "Lunasi Sisa ${Formatters.formatRupiah(sale.remainingAmount)}",
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        val saleWithItemsForWa = SaleWithItems(sale, saleItems.filter { it.saleId == sale.id })
+                                        val saleWithItemsForWa = SaleWithItems(sale, saleItems.filter { it.saleId == sale.id }, paymentsForSale)
                                         val hasPhone = !sale.customerPhone.isNullOrBlank()
                                         Button(
                                             onClick = {
@@ -1516,6 +2042,20 @@ fun SalesHistoryModalDialog(
         }
     }
 
+    settleTarget?.let { target ->
+        SettleSaleDialog(
+            sale = target,
+            isSettling = isSettling,
+            onDismiss = { settleTarget = null },
+            onConfirm = { payments, cashTendered ->
+                onSettleSale(target.id, payments, cashTendered) {
+                    settleTarget = null
+                    onDismiss()
+                }
+            }
+        )
+    }
+
     quickWaTarget?.let { target ->
         QuickWhatsAppNumberDialog(
             initialName = target.sale.customerName.orEmpty(),
@@ -1579,5 +2119,247 @@ fun SalesHistoryModalDialog(
                 }
             }
         )
+    }
+}
+
+/**
+ * Dialog pelunasan sisa DP: satu metode atau split sederhana.
+ * Total nominal harus sama persis dengan sisa piutang.
+ */
+@Composable
+private fun SettleSaleDialog(
+    sale: SaleEntity,
+    isSettling: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (List<SalePaymentInput>, Long) -> Unit
+) {
+    val remaining = sale.remainingAmount
+    var settleMode by remember(sale.id) { mutableStateOf("SINGLE") }
+    var method by remember(sale.id) { mutableStateOf(PaymentMethods.TUNAI) }
+    var cashInput by remember(sale.id) { mutableStateOf(remaining.toString()) }
+    var splitTunaiText by remember(sale.id) { mutableStateOf("") }
+    var splitQrisText by remember(sale.id) { mutableStateOf("") }
+    var splitTransferText by remember(sale.id) { mutableStateOf("") }
+    var splitCashInput by remember(sale.id) { mutableStateOf("") }
+
+    val cashTendered = Formatters.parseRupiahInput(cashInput) ?: 0L
+    val splitAmounts = listOf(
+        PaymentMethods.TUNAI to (Formatters.parseRupiahInput(splitTunaiText) ?: 0L),
+        PaymentMethods.QRIS to (Formatters.parseRupiahInput(splitQrisText) ?: 0L),
+        PaymentMethods.TRANSFER to (Formatters.parseRupiahInput(splitTransferText) ?: 0L)
+    )
+    val splitPayments = splitAmounts
+        .filter { it.second > 0L }
+        .map { SalePaymentInput(it.first, it.second) }
+    val splitTotal = splitPayments.sumOf { it.amount }
+    val splitCashApplied = splitAmounts.first().second
+    val splitCashTendered = Formatters.parseRupiahInput(splitCashInput) ?: 0L
+
+    val canSubmit = !isSettling && remaining > 0L && when (settleMode) {
+        "SPLIT" -> splitTotal == remaining &&
+            (splitCashApplied == 0L || splitCashTendered >= splitCashApplied)
+        else -> method != PaymentMethods.TUNAI || cashTendered >= remaining
+    }
+
+    Dialog(
+        onDismissRequest = { if (!isSettling) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 20.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = CardWhite,
+            shadowElevation = 8.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "Lunasi Sisa DP",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                Text(
+                    "${sale.invoiceNumber}" +
+                        (if (!sale.customerName.isNullOrBlank()) " • ${sale.customerName}" else "") +
+                        " • Sudah dibayar ${Formatters.formatRupiah(sale.paidAmount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = StatusWarningBg,
+                    border = BorderStroke(1.dp, StatusWarning.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Sisa Piutang",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = StatusWarning
+                        )
+                        AmountText(
+                            amount = remaining,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            color = StatusWarning
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SelectableChip(
+                        label = "Satu Metode",
+                        selected = settleMode == "SINGLE",
+                        onClick = { settleMode = "SINGLE" },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settle_mode_single")
+                    )
+                    SelectableChip(
+                        label = "Split",
+                        selected = settleMode == "SPLIT",
+                        onClick = { settleMode = "SPLIT" },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("settle_mode_split")
+                    )
+                }
+
+                if (settleMode == "SPLIT") {
+                    Text(
+                        "Isi nominal tiap metode. Jumlahnya harus sama dengan sisa piutang.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    MoneyInputField(
+                        label = "Tunai (Rp)",
+                        value = splitTunaiText,
+                        onValueChange = { splitTunaiText = it },
+                        modifier = Modifier.testTag("settle_split_tunai_input")
+                    )
+                    MoneyInputField(
+                        label = "QRIS (Rp)",
+                        value = splitQrisText,
+                        onValueChange = { splitQrisText = it },
+                        modifier = Modifier.testTag("settle_split_qris_input")
+                    )
+                    MoneyInputField(
+                        label = "Transfer (Rp)",
+                        value = splitTransferText,
+                        onValueChange = { splitTransferText = it },
+                        modifier = Modifier.testTag("settle_split_transfer_input")
+                    )
+                    Text(
+                        when {
+                            splitTotal == remaining -> "Terisi ${Formatters.formatRupiah(splitTotal)} • Sudah pas"
+                            splitTotal > remaining ->
+                                "Terisi ${Formatters.formatRupiah(splitTotal)} • Lebih ${Formatters.formatRupiah(splitTotal - remaining)}"
+                            else ->
+                                "Terisi ${Formatters.formatRupiah(splitTotal)} • Sisa ${Formatters.formatRupiah(remaining - splitTotal)}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = when {
+                            splitTotal == remaining -> ForestGreen
+                            splitTotal > remaining -> StatusError
+                            else -> StatusWarning
+                        }
+                    )
+                    if (splitCashApplied > 0L) {
+                        CashTenderedSection(
+                            label = "Uang Tunai Diserahkan (Rp)",
+                            cashInput = splitCashInput,
+                            onCashInputChange = { splitCashInput = it },
+                            dueAmount = splitCashApplied,
+                            inputTestTag = "settle_split_cash_tendered_input"
+                        )
+                    }
+                } else {
+                    PaymentMethodRow(
+                        selectedMethod = method,
+                        onSelect = { method = it }
+                    )
+                    if (method == PaymentMethods.TUNAI) {
+                        CashTenderedSection(
+                            label = "Uang Tunai Diserahkan (Rp)",
+                            cashInput = cashInput,
+                            onCashInputChange = { cashInput = it },
+                            dueAmount = remaining,
+                            inputTestTag = "settle_cash_tendered_input"
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        enabled = !isSettling,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(52.dp)
+                    ) {
+                        Text("Batal")
+                    }
+                    Button(
+                        onClick = {
+                            if (settleMode == "SPLIT") {
+                                onConfirm(
+                                    splitPayments,
+                                    if (splitCashApplied > 0L) splitCashTendered else 0L
+                                )
+                            } else {
+                                onConfirm(
+                                    listOf(SalePaymentInput(method, remaining)),
+                                    if (method == PaymentMethods.TUNAI) cashTendered else 0L
+                                )
+                            }
+                        },
+                        enabled = canSubmit,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ForestGreen,
+                            contentColor = Color.White,
+                            disabledContainerColor = SurfaceMuted,
+                            disabledContentColor = TextSecondary
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1.7f)
+                            .height(52.dp)
+                            .testTag("settle_confirm_button")
+                    ) {
+                        if (isSettling) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text("Lunasi Sekarang", fontWeight = FontWeight.Bold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

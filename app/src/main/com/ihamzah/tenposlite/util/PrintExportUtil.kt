@@ -22,10 +22,12 @@ import android.print.PrintDocumentAdapter
 import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import com.ihamzah.tenposlite.R
+import com.ihamzah.tenposlite.data.CoaGroups
 import com.ihamzah.tenposlite.data.ExpenseEntity
 import com.ihamzah.tenposlite.data.PaymentMethods
 import com.ihamzah.tenposlite.data.SaleEntity
 import com.ihamzah.tenposlite.data.SaleItemEntity
+import com.ihamzah.tenposlite.data.SalePaymentEntity
 import com.ihamzah.tenposlite.data.SaleStatuses
 import com.ihamzah.tenposlite.data.SaleWithItems
 import com.ihamzah.tenposlite.data.StoreSettingsEntity
@@ -35,6 +37,43 @@ import java.io.FileOutputStream
 import java.util.Locale
 
 object PrintExportUtil {
+
+    /**
+     * Rincian pembayaran per metode (digabung per metode agar struk ringkas).
+     * Bila baris pembayaran tidak tersedia (transaksi lama), pakai metode
+     * ringkasan penjualan bila itu metode tunggal; split/DP tanpa rincian
+     * mengembalikan daftar kosong dan pemanggil tetap menampilkan status,
+     * sudah dibayar, dan sisa piutang dari data penjualan.
+     */
+    private fun paymentBreakdown(saleWithItems: SaleWithItems): List<Pair<String, Long>> {
+        val sale = saleWithItems.sale
+        if (saleWithItems.payments.isNotEmpty()) {
+            return saleWithItems.payments
+                .groupBy { it.method }
+                .map { (method, rows) -> PaymentMethods.label(method) to rows.sumOf { it.amount } }
+        }
+        return if (sale.paymentMethod in PaymentMethods.ALL && sale.paidAmount > 0L) {
+            listOf(PaymentMethods.label(sale.paymentMethod) to sale.paidAmount)
+        } else {
+            emptyList()
+        }
+    }
+
+    /** True bila struk perlu rincian per metode + sudah dibayar/sisa. */
+    private fun needsPaymentDetail(saleWithItems: SaleWithItems): Boolean {
+        val sale = saleWithItems.sale
+        return sale.status == SaleStatuses.PARTIAL ||
+            sale.paymentMethod == PaymentMethods.SPLIT ||
+            sale.paymentMethod == PaymentMethods.DP ||
+            saleWithItems.payments.map { it.method }.distinct().size > 1
+    }
+
+    private fun sudahDibayar(saleWithItems: SaleWithItems): Long =
+        if (saleWithItems.payments.isNotEmpty()) {
+            saleWithItems.payments.sumOf { it.amount }
+        } else {
+            saleWithItems.sale.paidAmount
+        }
 
     fun formatReceiptText(
         saleWithItems: SaleWithItems,
@@ -50,6 +89,7 @@ object PrintExportUtil {
             if (settings.storePhone.isNotBlank()) appendLine("Telp: ${settings.storePhone}")
             if (isCopy) appendLine("*** SALINAN STRUK ***")
             if (sale.status == SaleStatuses.VOID) appendLine("*** TRANSAKSI DIBATALKAN ***")
+            if (sale.status == SaleStatuses.PARTIAL) appendLine("*** DP / BELUM LUNAS ***")
             appendLine(sep)
             appendLine("No  : ${sale.invoiceNumber}")
             appendLine("Tgl : ${Formatters.formatDateTime(sale.createdAt)}")
@@ -73,7 +113,18 @@ object PrintExportUtil {
                 appendLine(twoCol(discLabel, "-${Formatters.formatRupiah(sale.discountAmount)}", lineWidth))
             }
             appendLine(twoCol("TOTAL", Formatters.formatRupiah(sale.totalAmount), lineWidth))
-            if (sale.paymentMethod == PaymentMethods.TUNAI) {
+            if (needsPaymentDetail(saleWithItems)) {
+                paymentBreakdown(saleWithItems).forEach { (label, amount) ->
+                    appendLine(twoCol("Bayar $label", Formatters.formatRupiah(amount), lineWidth))
+                }
+                appendLine(twoCol("Sudah Dibayar", Formatters.formatRupiah(sudahDibayar(saleWithItems)), lineWidth))
+                if (sale.status == SaleStatuses.PARTIAL) {
+                    appendLine(twoCol("Sisa Piutang", Formatters.formatRupiah(sale.remainingAmount), lineWidth))
+                }
+                if (sale.changeAmount > 0L) {
+                    appendLine(twoCol("Kembali", Formatters.formatRupiah(sale.changeAmount), lineWidth))
+                }
+            } else if (sale.paymentMethod == PaymentMethods.TUNAI) {
                 appendLine(twoCol("Dibayar", Formatters.formatRupiah(sale.paidAmount), lineWidth))
                 appendLine(twoCol("Kembali", Formatters.formatRupiah(sale.changeAmount), lineWidth))
             }
@@ -99,6 +150,7 @@ object PrintExportUtil {
             if (settings.storePhone.isNotBlank()) appendLine("Telp: ${settings.storePhone}")
             if (isCopy) appendLine("_*** SALINAN STRUK ***_")
             if (sale.status == SaleStatuses.VOID) appendLine("_*** TRANSAKSI DIBATALKAN ***_")
+            if (sale.status == SaleStatuses.PARTIAL) appendLine("_*** DP / BELUM LUNAS ***_")
             appendLine("--------------------------------")
             appendLine("No. Invoice : ${sale.invoiceNumber}")
             appendLine("Tanggal     : ${Formatters.formatDateTime(sale.createdAt)}")
@@ -118,7 +170,19 @@ object PrintExportUtil {
             }
             appendLine("*TOTAL      : ${Formatters.formatRupiah(sale.totalAmount)}*")
             appendLine("Pembayaran  : ${PaymentMethods.label(sale.paymentMethod)}")
-            if (sale.paymentMethod == PaymentMethods.TUNAI) {
+            appendLine("Status      : ${SaleStatuses.label(sale.status)}")
+            if (needsPaymentDetail(saleWithItems)) {
+                paymentBreakdown(saleWithItems).forEach { (label, amount) ->
+                    appendLine("Bayar $label : ${Formatters.formatRupiah(amount)}")
+                }
+                appendLine("Sudah Dibayar : ${Formatters.formatRupiah(sudahDibayar(saleWithItems))}")
+                if (sale.status == SaleStatuses.PARTIAL) {
+                    appendLine("*Sisa Piutang : ${Formatters.formatRupiah(sale.remainingAmount)}*")
+                }
+                if (sale.changeAmount > 0L) {
+                    appendLine("Kembalian   : ${Formatters.formatRupiah(sale.changeAmount)}")
+                }
+            } else if (sale.paymentMethod == PaymentMethods.TUNAI) {
                 appendLine("Dibayar     : ${Formatters.formatRupiah(sale.paidAmount)}")
                 appendLine("Kembalian   : ${Formatters.formatRupiah(sale.changeAmount)}")
             }
@@ -205,8 +269,17 @@ object PrintExportUtil {
             !settings.storeLogoPath.isNullOrBlank() &&
             java.io.File(settings.storeLogoPath).exists()
         val logoExtraPt = if (hasCustomLogo) 38 else 0
+        val paymentDetailLines = if (needsPaymentDetail(saleWithItems)) {
+            paymentBreakdown(saleWithItems).size + 2 +
+                (if (saleWithItems.sale.status == SaleStatuses.PARTIAL) 1 else 0) +
+                (if (saleWithItems.sale.changeAmount > 0L) 1 else 0)
+        } else {
+            0
+        }
         val extraLinesPt = (if (saleWithItems.sale.discountAmount > 0L) 24 else 0) +
-            (if (!saleWithItems.sale.customerName.isNullOrBlank()) 12 else 0)
+            (if (!saleWithItems.sale.customerName.isNullOrBlank()) 12 else 0) +
+            (if (saleWithItems.sale.status == SaleStatuses.PARTIAL) 12 else 0) +
+            paymentDetailLines * 11
         val estimatedHeightPt = (248 + logoExtraPt + extraLinesPt + saleWithItems.items.size * 34).coerceAtLeast(290)
 
         val adapter = object : PrintDocumentAdapter() {
@@ -336,6 +409,11 @@ object PrintExportUtil {
             canvas.drawText("*** DIBATALKAN ***", width / 2f, y, boldPaint)
             y += 10f
         }
+        if (sale.status == SaleStatuses.PARTIAL) {
+            boldPaint.textSize = 8f
+            canvas.drawText("*** DP / BELUM LUNAS ***", width / 2f, y, boldPaint)
+            y += 10f
+        }
 
         canvas.drawLine(margin, y, width - margin, y, dashPaint)
         y += 11f
@@ -390,17 +468,29 @@ object PrintExportUtil {
         canvas.drawText(Formatters.formatRupiah(sale.totalAmount), width - margin, y, boldPaint)
         y += 11f
 
-        if (sale.paymentMethod == PaymentMethods.TUNAI) {
-            regularPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText("Dibayar", margin, y, regularPaint)
-            regularPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(Formatters.formatRupiah(sale.paidAmount), width - margin, y, regularPaint)
+        fun drawAmountRow(label: String, amount: Long, bold: Boolean = false) {
+            val paint = if (bold) boldPaint else regularPaint
+            if (bold) paint.textSize = 8.5f
+            paint.textAlign = Paint.Align.LEFT
+            canvas.drawText(label.take(24), margin, y, paint)
+            paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(Formatters.formatRupiah(amount), width - margin, y, paint)
             y += 10f
-            regularPaint.textAlign = Paint.Align.LEFT
-            canvas.drawText("Kembali", margin, y, regularPaint)
-            regularPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(Formatters.formatRupiah(sale.changeAmount), width - margin, y, regularPaint)
-            y += 10f
+        }
+        if (needsPaymentDetail(saleWithItems)) {
+            paymentBreakdown(saleWithItems).forEach { (label, amount) ->
+                drawAmountRow("Bayar $label", amount)
+            }
+            drawAmountRow("Sudah Dibayar", sudahDibayar(saleWithItems))
+            if (sale.status == SaleStatuses.PARTIAL) {
+                drawAmountRow("Sisa Piutang", sale.remainingAmount, bold = true)
+            }
+            if (sale.changeAmount > 0L) {
+                drawAmountRow("Kembali", sale.changeAmount)
+            }
+        } else if (sale.paymentMethod == PaymentMethods.TUNAI) {
+            drawAmountRow("Dibayar", sale.paidAmount)
+            drawAmountRow("Kembali", sale.changeAmount)
         }
 
         if (!sale.voidReason.isNullOrBlank()) {
@@ -429,17 +519,23 @@ object PrintExportUtil {
         totalRevenue: Long,
         totalExpenses: Long,
         estimatedProfit: Long?,
-        incompleteCost: Boolean
+        incompleteCost: Boolean,
+        // Rincian pembayaran per transaksi untuk split/DP; pemanggil lama
+        // tanpa argumen ini tetap jalan (rincian memakai metode ringkasan).
+        salePayments: List<SalePaymentEntity> = emptyList()
     ): ByteArray {
         val sb = StringBuilder()
         sb.append('\uFEFF')
         sb.appendLine("LAPORAN TENPOS LITE - $periodLabel")
         sb.appendLine("Ringkasan,Nominal (Rp)")
-        val totalDiscount = sales.filter { it.status == SaleStatuses.PAID }.sumOf { it.discountAmount }
+        // Transaksi DP (PARTIAL) tetap penjualan: ikut hitungan & diskon.
+        val totalDiscount = sales.filter { SaleStatuses.isSale(it.status) }.sumOf { it.discountAmount }
         sb.appendLine("Omzet Penjualan,$totalRevenue")
         sb.appendLine("Total Diskon Diberikan,$totalDiscount")
         sb.appendLine("Pengeluaran Tercatat,$totalExpenses")
-        sb.appendLine("Jumlah Transaksi,${sales.count { it.status == SaleStatuses.PAID }}")
+        sb.appendLine("Jumlah Transaksi,${sales.count { SaleStatuses.isSale(it.status) }}")
+        sb.appendLine("Jumlah Transaksi DP Belum Lunas,${sales.count { it.status == SaleStatuses.PARTIAL }}")
+        sb.appendLine("Total Sisa Piutang DP,${sales.sumOf { it.remainingAmount }}")
         val profitText = when {
             estimatedProfit == null -> "Data belum lengkap"
             incompleteCost -> "$estimatedProfit (Estimasi - sebagian HPP kosong)"
@@ -448,15 +544,28 @@ object PrintExportUtil {
         sb.appendLine("Estimasi Laba Kotor,\"$profitText\"")
         sb.appendLine()
         sb.appendLine("PENJUALAN")
-        sb.appendLine("Invoice,Tanggal,Pelanggan,No. WA,Metode,Status,Subtotal (Rp),Diskon (Rp),Nama Diskon,Total (Rp),Alasan Pembatalan")
+        sb.appendLine("Invoice,Tanggal,Pelanggan,No. WA,Metode,Status,Subtotal (Rp),Diskon (Rp),Nama Diskon,Total (Rp),Alasan Pembatalan,Sudah Dibayar (Rp),Sisa Piutang (Rp),Rincian Pembayaran")
+        val paymentsBySale = salePayments.groupBy { it.saleId }
         sales.forEach { s ->
-            val statusLabel = if (s.status == SaleStatuses.VOID) "Dibatalkan" else "Lunas"
+            val statusLabel = SaleStatuses.label(s.status)
+            val rows = paymentsBySale[s.id].orEmpty()
+            val sudahDibayarCsv = if (rows.isNotEmpty()) rows.sumOf { it.amount } else s.paidAmount
+            val rincian = if (rows.isNotEmpty()) {
+                rows.groupBy { it.method }
+                    .map { (method, methodRows) ->
+                        "${PaymentMethods.label(method)}: ${methodRows.sumOf { it.amount }}"
+                    }
+                    .joinToString("; ")
+            } else {
+                "${PaymentMethods.label(s.paymentMethod)}: ${s.paidAmount}"
+            }
             sb.appendLine(
                 "\"${s.invoiceNumber}\",\"${Formatters.formatDateTime(s.createdAt)}\"," +
                     "\"${(s.customerName ?: "").replace("\"", "'")}\",\"${s.customerPhone ?: ""}\"," +
                     "${PaymentMethods.label(s.paymentMethod)},$statusLabel,${s.effectiveSubtotal},${s.discountAmount}," +
                     "\"${(s.discountName ?: "").replace("\"", "'")}\",${s.totalAmount}," +
-                    "\"${(s.voidReason ?: "").replace("\"", "'")}\""
+                    "\"${(s.voidReason ?: "").replace("\"", "'")}\"," +
+                    "$sudahDibayarCsv,${s.remainingAmount},\"$rincian\""
             )
         }
         sb.appendLine()
@@ -572,7 +681,7 @@ object PrintExportUtil {
                     y += 16f
                     c.drawLine(44f, y, 551f, y, linePaint)
                     y += 26f
-                    c.drawText("5 Produk Terlaris", 44f, y, headingPaint)
+                    c.drawText("5 Produk Terlaris (berdasarkan qty terjual)", 44f, y, headingPaint)
                     y += 22f
                     if (topProducts.isEmpty()) {
                         c.drawText("Belum ada penjualan pada periode ini.", 44f, y, bodyPaint)
@@ -614,7 +723,7 @@ object PrintExportUtil {
         sb.appendLine("TOTAL PENDAPATAN,,\"Total Pendapatan Bersih\",${report.netRevenue}")
         sb.appendLine()
         if (report.mode == ProfitLossMode.CASH_COA) {
-            report.cogsLines.forEach { line ->
+            report.cogsLines.filter { it.group == CoaGroups.COGS }.forEach { line ->
                 sb.appendLine("BIAYA BAHAN,${line.code},\"${line.name.replace("\"", "'")}\",${line.amount}")
             }
             sb.appendLine("TOTAL BIAYA BAHAN,,\"Total Biaya Bahan / Modal Produk (Mode Kas)\",${report.totalCogs}")
@@ -634,7 +743,7 @@ object PrintExportUtil {
         } ?: "-"
         sb.appendLine("LABA KOTOR,,\"Laba Kotor (Margin $marginText)\",${report.grossProfit}")
         sb.appendLine()
-        report.opexLines.forEach { line ->
+        report.opexLines.filter { it.group == CoaGroups.OPEX }.forEach { line ->
             sb.appendLine("BIAYA OPERASIONAL,${line.code},\"${line.name.replace("\"", "'")}\",${line.amount}")
         }
         sb.appendLine("TOTAL BIAYA OPERASIONAL,,\"Total Biaya Operasional\",${report.totalOpex}")
@@ -751,7 +860,8 @@ object PrintExportUtil {
                     }
                     c.drawText(cogsTitle, 44f, y, sectionPaint); y += 16f
                     if (report.mode == ProfitLossMode.CASH_COA) {
-                        val shownCogs = if (includeZeroAccounts) report.cogsLines else report.cogsLines.filter { it.amount > 0L }
+                        val cogsOnly = report.cogsLines.filter { it.group == CoaGroups.COGS }
+                        val shownCogs = if (includeZeroAccounts) cogsOnly else cogsOnly.filter { it.amount > 0L }
                         if (shownCogs.isEmpty()) {
                             drawRow("Belum ada biaya bahan tercatat", "Rp0", mutedPaint)
                         } else {
@@ -783,7 +893,8 @@ object PrintExportUtil {
 
                     // 4. Biaya Operasional
                     c.drawText("3. BIAYA OPERASIONAL", 44f, y, sectionPaint); y += 16f
-                    val shownOpex = if (includeZeroAccounts) report.opexLines else report.opexLines.filter { it.amount > 0L }
+                    val opexOnly = report.opexLines.filter { it.group == CoaGroups.OPEX }
+                    val shownOpex = if (includeZeroAccounts) opexOnly else opexOnly.filter { it.amount > 0L }
                     if (shownOpex.isEmpty()) {
                         drawRow("Belum ada biaya operasional tercatat", "Rp0", mutedPaint)
                     } else {

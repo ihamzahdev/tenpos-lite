@@ -25,8 +25,6 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -54,6 +52,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ihamzah.tenposlite.data.CoaAccountEntity
 import com.ihamzah.tenposlite.data.CoaGroups
+import com.ihamzah.tenposlite.ui.components.SelectableChip
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeSoft
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeText
 import com.ihamzah.tenposlite.ui.theme.BorderHairline
@@ -109,7 +108,12 @@ fun ManageCoaDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Kategori Keuangan", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                         Text(
-                            "${accounts.count { it.isActive }} pos aktif dari ${accounts.size} total",
+                            "${accounts.count { it.isActive }} akun aktif dari ${accounts.size} total",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                        Text(
+                            "Aset, Hutang, dan Modal adalah akun neraca — tidak masuk laba rugi.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -121,28 +125,13 @@ fun ManageCoaDialog(
 
                 // Filter Group Chips
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val options = listOf(
-                        null to "Semua",
-                        CoaGroups.REVENUE to "Pendapatan",
-                        CoaGroups.COGS to "Biaya Bahan",
-                        CoaGroups.OPEX to "Operasional"
-                    )
+                    val options = listOf<Pair<String?, String>>(null to "Semua") +
+                        CoaGroups.ALL.map { it to CoaGroups.shortLabel(it) }
                     items(options) { (code, label) ->
-                        val selected = selectedGroup == code
-                        FilterChip(
-                            selected = selected,
+                        SelectableChip(
+                            label = label,
+                            selected = selectedGroup == code,
                             onClick = { selectedGroup = code },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = ForestGreen,
-                                selectedLabelColor = Color.White,
-                                containerColor = SurfaceMuted
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = BorderHairline
-                            ),
                             modifier = Modifier.height(48.dp)
                         )
                     }
@@ -159,7 +148,7 @@ fun ManageCoaDialog(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Tambah Pos Biaya")
+                    Text("Tambah Akun")
                 }
 
                 if (filtered.isEmpty()) {
@@ -169,7 +158,7 @@ fun ManageCoaDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "Belum ada pos biaya pada kelompok ini.",
+                            "Belum ada akun pada kelompok ini.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             modifier = Modifier.padding(16.dp)
@@ -228,9 +217,9 @@ private fun CoaAccountRowCard(
     onToggleActive: () -> Unit
 ) {
     val (groupBg, groupText) = when (account.group) {
-        CoaGroups.REVENUE -> MintSoft to MintText
-        CoaGroups.COGS -> AccentOrangeSoft to AccentOrangeText
-        else -> StatusInfoBg to StatusInfo
+        CoaGroups.REVENUE, CoaGroups.EQUITY -> MintSoft to MintText
+        CoaGroups.COGS, CoaGroups.LIABILITY -> AccentOrangeSoft to AccentOrangeText
+        else -> StatusInfoBg to StatusInfo // ASSET, OPEX
     }
 
     Surface(
@@ -300,7 +289,10 @@ private fun CoaAccountRowCard(
                 onCheckedChange = { onToggleActive() },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = ForestGreen
+                    checkedTrackColor = ForestGreen,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = TextSecondary,
+                    uncheckedBorderColor = TextSecondary
                 )
             )
         }
@@ -321,29 +313,38 @@ private fun CoaAccountEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (isEdit) "Ubah Pos Biaya" else "Tambah Pos Biaya") },
+        title = { Text(if (isEdit) "Ubah Akun" else "Tambah Akun") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Kelompok Pos", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CoaGroups.ALL.forEach { g ->
-                        FilterChip(
+                Text("Kelompok Akun", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(CoaGroups.ALL) { g ->
+                        SelectableChip(
+                            label = CoaGroups.label(g),
                             selected = group == g,
                             onClick = {
                                 group = g
-                                if (!isEdit && (codeText.isBlank() || codeText.matches(Regex("[456]-")))) {
+                                if (!isEdit && (codeText.isBlank() || codeText.matches(Regex("[1-6]-")))) {
                                     codeText = defaultPrefixForGroup(g)
                                 }
                             },
-                            label = { Text(CoaGroups.shortLabel(g), maxLines = 1) },
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier.height(48.dp)
                         )
                     }
                 }
+                Text(
+                    if (group == CoaGroups.ASSET || group == CoaGroups.LIABILITY || group == CoaGroups.EQUITY) {
+                        "Akun neraca: tampil di Kategori Keuangan, tidak masuk laba rugi."
+                    } else {
+                        "Akun ini masuk laporan laba rugi."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
                 OutlinedTextField(
                     value = codeText,
                     onValueChange = { codeText = it.take(12) },
-                    label = { Text("Kode Akun (contoh: 6-108)") },
+                    label = { Text("Kode Akun (contoh: ${defaultPrefixForGroup(group)}108)") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -353,7 +354,16 @@ private fun CoaAccountEditorDialog(
                     value = nameText,
                     onValueChange = { nameText = it },
                     label = { Text("Nama Akun") },
-                    placeholder = { Text("Contoh: Iuran Keamanan & Sampah") },
+                    placeholder = {
+                        Text(
+                            when (group) {
+                                CoaGroups.ASSET -> "Contoh: Piutang Usaha"
+                                CoaGroups.LIABILITY -> "Contoh: Hutang Usaha"
+                                CoaGroups.EQUITY -> "Contoh: Modal Awal Pemilik"
+                                else -> "Contoh: Iuran Keamanan & Sampah"
+                            }
+                        )
+                    },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -386,11 +396,19 @@ private fun CoaAccountEditorDialog(
 }
 
 private fun defaultPrefixForGroup(group: String): String = when (group) {
+    CoaGroups.ASSET -> "1-"
+    CoaGroups.LIABILITY -> "2-"
+    CoaGroups.EQUITY -> "3-"
     CoaGroups.REVENUE -> "4-"
     CoaGroups.COGS -> "5-"
     else -> "6-"
 }
 
+/**
+ * Pemilih pos biaya pengeluaran: hanya Biaya Bahan (COGS) dan Operasional
+ * (OPEX). Akun neraca (Aset/Hutang/Modal) dan Pendapatan sengaja tidak
+ * ditawarkan di sini agar tidak bocor ke laba rugi sebagai biaya.
+ */
 @Composable
 fun CoaPickerDialog(
     coaAccounts: List<CoaAccountEntity>,
@@ -509,7 +527,7 @@ private fun CoaPickerRow(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = if (isSelected) MintSoft else SurfaceMuted,
+        color = if (isSelected) ForestGreen else SurfaceMuted,
         border = BorderStroke(1.dp, if (isSelected) ForestGreen else BorderHairline),
         modifier = Modifier
             .fillMaxWidth()
@@ -526,7 +544,7 @@ private fun CoaPickerRow(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(6.dp))
-                    .background(badgeBg)
+                    .background(if (isSelected) Color.White.copy(alpha = 0.18f) else badgeBg)
                     .padding(horizontal = 7.dp, vertical = 3.dp)
             ) {
                 Text(
@@ -535,7 +553,7 @@ private fun CoaPickerRow(
                         fontFamily = JetBrainsMono,
                         fontWeight = FontWeight.Bold
                     ),
-                    color = badgeText
+                    color = if (isSelected) Color.White else badgeText
                 )
             }
             Text(
@@ -543,13 +561,13 @@ private fun CoaPickerRow(
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = if (isSelected) MintText else TextPrimary,
+                color = if (isSelected) Color.White else TextPrimary,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (isSelected) {
-                Icon(Icons.Rounded.CheckCircle, contentDescription = "Dipilih", tint = ForestGreen, modifier = Modifier.size(20.dp))
+                Icon(Icons.Rounded.CheckCircle, contentDescription = "Dipilih", tint = Color.White, modifier = Modifier.size(20.dp))
             }
         }
     }

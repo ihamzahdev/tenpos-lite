@@ -61,6 +61,47 @@ object CheckoutValidator {
         return amount
     }
 
+    /**
+     * Validasi rincian pembayaran split/DP.
+     * - Setiap metode hanya boleh muncul sekali, nominal > 0.
+     * - Lunas (split maupun tunggal): total terpakai harus sama persis tagihan.
+     * - DP: total diterima harus > 0 dan < tagihan (sisa jadi piutang).
+     * - Tunai yang diserahkan boleh lebih dari porsi tunai; selisihnya kembalian.
+     * Mengembalikan kembalian tunai.
+     */
+    fun validatePayments(
+        payments: List<SalePaymentInput>,
+        cashTendered: Long,
+        totalAmount: Long,
+        isDp: Boolean
+    ): Long {
+        require(totalAmount > 0L) { "Total transaksi harus lebih dari Rp0." }
+        require(payments.isNotEmpty()) { "Pilih metode pembayaran." }
+        require(payments.map { it.method }.distinct().size == payments.size) {
+            "Metode pembayaran yang sama tidak boleh dobel."
+        }
+        payments.forEach {
+            validatePaymentMethod(it.method)
+            require(it.amount > 0L) { "Nominal ${PaymentMethods.label(it.method)} harus lebih dari Rp0." }
+        }
+        val applied = payments.sumOf { it.amount }
+        if (isDp) {
+            require(applied < totalAmount) {
+                "DP harus lebih kecil dari total tagihan. Untuk bayar penuh gunakan Lunas."
+            }
+        } else {
+            require(applied == totalAmount) {
+                "Total pembayaran harus sama dengan total tagihan."
+            }
+        }
+        val cashApplied = payments.firstOrNull { it.method == PaymentMethods.TUNAI }?.amount ?: 0L
+        require(cashTendered >= cashApplied) { "Uang tunai yang diserahkan kurang dari porsi tunai." }
+        if (cashApplied == 0L) {
+            require(cashTendered == 0L) { "Tidak ada porsi tunai pada pembayaran ini." }
+        }
+        return cashTendered - cashApplied
+    }
+
     fun validateCashPayment(paymentMethod: String, paidAmount: Long, totalAmount: Long) {
         require(totalAmount >= 0L) { "Total transaksi tidak valid." }
         if (paymentMethod == PaymentMethods.TUNAI) {

@@ -54,6 +54,7 @@ import com.ihamzah.tenposlite.data.CoaAccountEntity
 import com.ihamzah.tenposlite.data.CustomerEntity
 import com.ihamzah.tenposlite.data.PrintMethods
 import com.ihamzah.tenposlite.data.ProductEntity
+import com.ihamzah.tenposlite.data.ProductUnitEntity
 import com.ihamzah.tenposlite.data.PromoEntity
 import com.ihamzah.tenposlite.data.StoreSettingsEntity
 import com.ihamzah.tenposlite.ui.components.SectionCard
@@ -84,7 +85,10 @@ fun ManajemenScreen(
     restoreNeedsPassphrase: Boolean = false,
     onSaveCategory: (String, Long) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit,
-    onSaveProduct: (ProductEntity, Boolean) -> Unit,
+    // (produk, isNew, uriGambarTerpilih, hapusGambar)
+    onSaveProduct: (ProductEntity, Boolean, Uri?, Boolean) -> Unit,
+    onAddProductUnit: (String, Boolean, (String?) -> Unit) -> Unit = { _, _, onDone -> onDone(null) },
+    onDeleteProductUnit: (ProductUnitEntity) -> Unit = {},
     onDeleteOrDeactivateProduct: (ProductEntity) -> Unit,
     onToggleProductActive: (ProductEntity) -> Unit,
     onAdjustStock: (Long, Double, String) -> Unit,
@@ -113,7 +117,6 @@ fun ManajemenScreen(
     onDeleteCustomer: (CustomerEntity) -> Unit,
     onImportCustomersFile: (Uri, String?) -> Unit,
     hasSampleData: Boolean = false,
-    onLoadSampleData: () -> Unit = {},
     onDeleteSampleData: () -> Unit = {},
     onSaveCoaAccount: (CoaAccountEntity) -> Unit,
     onToggleCoaActive: (CoaAccountEntity) -> Unit,
@@ -128,7 +131,6 @@ fun ManajemenScreen(
     var showPrinterSheet by remember { mutableStateOf(false) }
     var showBackupSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
-    var showDeleteSampleConfirm by remember { mutableStateOf(false) }
 
     LaunchedEffect(
         showProductsSheet, showStockSheet, showCustomersSheet, showPromosSheet,
@@ -187,7 +189,7 @@ fun ManajemenScreen(
                     ManajemenMenuRow(
                         icon = Icons.Rounded.Inventory2,
                         title = "Kelola Produk & Kategori",
-                        subtitle = "$activeProductCount produk aktif • ${data.categories.size} kategori",
+                        subtitle = "$activeProductCount produk aktif • ${data.categories.size} kategori • ${data.productUnits.size} satuan",
                         testTag = "menu_manage_products",
                         onClick = { showProductsSheet = true }
                     )
@@ -270,23 +272,13 @@ fun ManajemenScreen(
                     ManajemenMenuRow(
                         icon = Icons.Rounded.Storefront,
                         title = "Pengaturan Toko",
-                        subtitle = "Profil, logo usaha, QRIS, rekening & PIN",
+                        subtitle = if (hasSampleData) {
+                            "Profil, logo, QRIS, PIN • data contoh bisa dihapus di sini"
+                        } else {
+                            "Profil, logo usaha, QRIS, rekening & PIN"
+                        },
                         testTag = "menu_store_settings",
                         onClick = { showSettingsSheet = true }
-                    )
-                    HorizontalDivider(color = BorderHairline)
-                    ManajemenMenuRow(
-                        icon = Icons.Rounded.Inventory2,
-                        title = "Data Contoh",
-                        subtitle = if (hasSampleData) {
-                            "Produk berlabel [Contoh] terpasang • ketuk untuk menghapus sekaligus"
-                        } else {
-                            "Muat produk contoh berlabel [Contoh] untuk belajar"
-                        },
-                        testTag = "menu_sample_data",
-                        onClick = {
-                            if (hasSampleData) showDeleteSampleConfirm = true else onLoadSampleData()
-                        }
                     )
                     HorizontalDivider(color = BorderHairline)
                     ManajemenMenuRow(
@@ -315,9 +307,12 @@ fun ManajemenScreen(
         ManageProductsDialog(
             products = data.products,
             categories = data.categories,
+            productUnits = data.productUnits,
             onDismiss = { showProductsSheet = false },
             onSaveCategory = onSaveCategory,
             onDeleteCategory = onDeleteCategory,
+            onAddProductUnit = onAddProductUnit,
+            onDeleteProductUnit = onDeleteProductUnit,
             onSaveProduct = onSaveProduct,
             onDeleteOrDeactivate = onDeleteOrDeactivateProduct,
             onToggleActive = onToggleProductActive,
@@ -405,36 +400,12 @@ fun ManajemenScreen(
             onUpdateOwnerPin = onUpdateOwnerPin,
             onUpdateCashierPin = onUpdateCashierPin,
             onRemoveCashierPin = onRemoveCashierPin,
-            onSetRequireLoginOnLaunch = onSetRequireLoginOnLaunch
+            onSetRequireLoginOnLaunch = onSetRequireLoginOnLaunch,
+            hasSampleData = hasSampleData,
+            onDeleteSampleData = onDeleteSampleData
         )
     }
 
-    if (showDeleteSampleConfirm) {
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { showDeleteSampleConfirm = false },
-            title = { Text("Hapus data contoh?") },
-            text = {
-                Text(
-                    "Semua produk berlabel [Contoh] akan dihapus sekaligus. " +
-                        "Produk contoh yang sudah pernah terjual akan dinonaktifkan agar riwayat tetap utuh. " +
-                        "Data usaha Anda sendiri tidak berubah."
-                )
-            },
-            confirmButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = {
-                        showDeleteSampleConfirm = false
-                        onDeleteSampleData()
-                    }
-                ) { Text("Hapus Data Contoh") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(
-                    onClick = { showDeleteSampleConfirm = false }
-                ) { Text("Batal") }
-            }
-        )
-    }
 }
 
 @Composable

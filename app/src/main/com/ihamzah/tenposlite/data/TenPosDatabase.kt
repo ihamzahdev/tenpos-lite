@@ -22,9 +22,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BackupHistoryEntity::class,
         PromoEntity::class,
         CustomerEntity::class,
-        CoaAccountEntity::class
+        CoaAccountEntity::class,
+        SalePaymentEntity::class,
+        ProductUnitEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class TenPosDatabase : RoomDatabase() {
@@ -183,6 +185,81 @@ abstract class TenPosDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Rincian pembayaran per metode (split payment & DP).
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `sale_payments` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `saleId` INTEGER NOT NULL,
+                        `method` TEXT NOT NULL,
+                        `amount` INTEGER NOT NULL,
+                        `kind` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sale_payments_saleId` ON `sale_payments` (`saleId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_sale_payments_createdAt` ON `sale_payments` (`createdAt`)")
+                // Backfill deskriptif dari penjualan lama: nominal terpakai
+                // dibatasi total tagihan (tunai lama menyimpan uang diserahkan
+                // termasuk kembalian). Entri kas lama tidak disentuh, jadi
+                // saldo tidak dobel.
+                db.execSQL(
+                    """
+                    INSERT INTO `sale_payments` (`saleId`, `method`, `amount`, `kind`, `createdAt`)
+                    SELECT `id`, `paymentMethod`,
+                           CASE WHEN `paidAmount` > `totalAmount` THEN `totalAmount` ELSE `paidAmount` END,
+                           'FULL', `createdAt`
+                    FROM `sales`
+                    WHERE `totalAmount` > 0 AND `paidAmount` > 0
+                      AND `paymentMethod` IN ('TUNAI', 'QRIS', 'TRANSFER')
+                    """.trimIndent()
+                )
+
+                // Satuan produk yang bisa dikelola pengguna.
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `product_units` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `allowsDecimal` INTEGER NOT NULL,
+                        `isDefault` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_product_units_name` ON `product_units` (`name`)")
+                val now = System.currentTimeMillis()
+                DefaultUnitSeed.units(now).forEach { unit ->
+                    db.execSQL(
+                        "INSERT OR IGNORE INTO `product_units` (`name`, `allowsDecimal`, `isDefault`, `createdAt`) VALUES (?, ?, ?, ?)",
+                        arrayOf<Any>(unit.name, if (unit.allowsDecimal) 1 else 0, 1, unit.createdAt)
+                    )
+                }
+                // Satuan custom yang sudah dipakai produk lama ikut terdaftar.
+                db.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `product_units` (`name`, `allowsDecimal`, `isDefault`, `createdAt`)
+                    SELECT DISTINCT `unit`, CASE WHEN `unit` = 'pcs' THEN 0 ELSE 1 END, 0, ?
+                    FROM `products` WHERE TRIM(`unit`) <> ''
+                    """.trimIndent(),
+                    arrayOf<Any>(now)
+                )
+
+                // COA neraca: piutang, hutang, modal awal (tanpa duplikat).
+                DefaultCoaSeed.accounts(now)
+                    .filter { it.code in setOf("1-101", "2-101", "3-101") }
+                    .forEach { acc ->
+                        db.execSQL(
+                            "INSERT OR IGNORE INTO `coa_accounts` (`code`, `name`, `group`, `isActive`, `createdAt`) VALUES (?, ?, ?, ?, ?)",
+                            arrayOf<Any>(acc.code, acc.name, acc.group, 1, acc.createdAt)
+                        )
+                    }
+            }
+        }
+
         fun getInstance(context: Context): TenPosDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -198,7 +275,8 @@ abstract class TenPosDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .fallbackToDestructiveMigration(false)
                     .build()
@@ -235,8 +313,16 @@ abstract class TenPosDatabase : RoomDatabase() {
                 )
                 dao.insertExpenseCategories(expenseDefaults.map { ExpenseCategoryEntity(name = it) })
                 dao.insertCoaAccounts(DefaultCoaSeed.accounts())
+                dao.insertProductUnits(DefaultUnitSeed.units())
                 return
             }
+
+            // Instalasi lama: pastikan satuan bawaan & COA neraca ada
+            // (idempoten, tidak menimpa data pengguna).
+            dao.insertProductUnits(DefaultUnitSeed.units())
+            dao.insertCoaAccounts(
+                DefaultCoaSeed.accounts().filter { it.code in setOf("1-101", "2-101", "3-101") }
+            )
 
             // Instalasi lama: bersihkan identitas contoh bawaan versi lama hanya
             // bila seluruh field masih persis sama dengan bawaan lama. Data yang

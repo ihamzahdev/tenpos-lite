@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.5 (belum dirilis)
+- Hasil uji: 1.1.4 lulus uji Samsung A04. Review berikutnya dilakukan di HP Android 10 RAM 4 GB dengan screenshot fitur; versi ini mengerjakan review tersebut dan perlu diuji ulang di HP fisik.
+- Gambar produk: tambah/ganti/hapus dari galeri di form produk, disalin terkompresi (maks 512px) ke penyimpanan internal agar tampil offline di kasir grid/list dan kelola produk, serta ikut backup/restore.
+- Satuan produk bisa dikelola: satuan bawaan (pcs/kg/liter/meter) tetap ada, satuan custom bisa ditambah (termasuk pilihan boleh desimal) dan dihapus; satuan yang masih dipakai produk ditolak dihapus dengan pesan. Database naik ke versi 10; satuan custom lama yang sudah dipakai produk ikut terdaftar saat migrasi.
+- Kasir: tombol +Produk dihilangkan, diganti switch tampilan grid/list yang diingat aplikasi. List padat berisi gambar, nama, harga, stok, dan qty di keranjang; tap tetap menambah ke keranjang.
+- Split payment: satu transaksi dibayar beberapa metode (tunai/QRIS/transfer) dengan nominal per metode; total harus sama dengan tagihan, kembalian tunai dihitung dari uang diserahkan, saldo kas tunai vs QRIS/transfer teralokasi per metode, rincian tampil di struk/riwayat/laporan.
+- DP: bayar sebagian saat checkout dengan nama pelanggan wajib; sisa tagihan tercatat piutang (status DP/Belum Lunas), saldo kas hanya bertambah sebesar DP diterima, sisa bisa dilunasi dari riwayat (termasuk split saat pelunasan), void membalik hanya uang yang pernah diterima dan mengembalikan stok tepat satu kali. Penjualan lama di-backfill rincian pembayarannya saat migrasi tanpa mengubah entri kas lama, jadi saldo tidak dobel.
+- COA bawaan ditambah Piutang Usaha (1-101), Hutang Usaha (2-101), dan Modal Awal Pemilik (3-101) untuk instalasi baru maupun lama tanpa duplikat; sisa DP tampil sebagai piutang di Keuangan. Laba rugi tetap hanya pendapatan/biaya.
+- OCR nota: parser diperbaiki untuk item satu baris format minimarket (nama, qty x harga, total baris, kode/SKU, diskon) dan nota multi-item; format angka titik/koma/Rp tidak lagi membuang baris valid. OCR foto nota nyata tetap perlu uji ulang di HP.
+- Produk terlaris diurutkan berdasarkan qty terjual terbanyak (seri: nominal lebih besar, lalu nama), label UI menjelaskan urutan qty.
+- Kontras pilihan diperbaiki: state aktif filled hijau teks putih dengan centang, tidak aktif netral terbaca — termasuk kategori/satuan/lacak stok di form produk dan mutasi kas.
+- Menu Data Contoh dihilangkan dari Manajemen; muat data contoh hanya ditawarkan di onboarding (default tidak tercentang). Pengguna lama yang sudah punya data contoh tetap bisa menghapusnya dari Pengaturan Toko selama data contoh masih ada.
+- Icon launcher diperbaiki: inset logo dibakar ke gambar foreground dan icon legacy digenerate ulang agar logo utuh di lingkaran/squircle/rounded square; brand tidak diubah selain skala/posisi.
+- Dokumentasi: galeri screenshot fitur di README. `versionCode` naik ke 7. Belum terbukti: HP Android 8/RAM 2 GB sungguhan, OCR foto nyata, restore nyata dari Drive, dan APK release bertanda tangan R8. Belum rilis publik.
+
 ## 1.1.4 (belum dirilis)
 - Hasil uji Samsung A04 untuk 1.1.3: aplikasi berjalan lancar, setup usaha bagus, printer Bluetooth EPPos RPP02 PASS, dan cetak otomatis PASS. Versi ini memperbaiki feedback uji tersebut dan perlu diuji ulang di HP fisik.
 - Bug setup awal muncul lagi setelah aplikasi ditutup/dibuka diperbaiki. Akar masalahnya: layar login membaca pengaturan dari snapshot data utama yang belum dimuat sebelum masuk, lalu penulisan lockout PIN salah menimpa seluruh baris pengaturan dengan nilai kosong. Sekarang gerbang login membaca pengaturan terkini dari database dan lockout hanya mengubah kolom lockout, sehingga nama usaha, PIN, dan status onboarding tidak reset.

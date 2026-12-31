@@ -21,6 +21,9 @@ import com.ihamzah.tenposlite.data.ExpenseEntity
 import com.ihamzah.tenposlite.data.PaymentMethods
 import com.ihamzah.tenposlite.data.PrintMethods
 import com.ihamzah.tenposlite.data.ProductEntity
+import com.ihamzah.tenposlite.data.ProductUnitEntity
+import com.ihamzah.tenposlite.data.SalePaymentEntity
+import com.ihamzah.tenposlite.data.SalePaymentInput
 import com.ihamzah.tenposlite.data.PromoEntity
 import com.ihamzah.tenposlite.data.SaleEntity
 import com.ihamzah.tenposlite.data.SaleItemEntity
@@ -102,7 +105,10 @@ data class DashboardMetrics(
     val topProducts: List<TopProductStat> = emptyList(),
     val periodSales: List<SaleEntity> = emptyList(),
     val periodExpenses: List<ExpenseEntity> = emptyList(),
-    val totalDiscount: Long = 0L
+    val totalDiscount: Long = 0L,
+    /** Total sisa piutang DP yang belum lunas (semua waktu). */
+    val totalReceivable: Long = 0L,
+    val receivableCount: Int = 0
 )
 
 data class ScannerUiState(
@@ -163,13 +169,26 @@ data class ProfitLossReport(
     val paidSaleCount: Int = 0
 )
 
-/** Semua penjualan lunas dalam rentang [startMillis, endMillis] inklusif. */
+/**
+ * Semua penjualan dalam rentang [startMillis, endMillis] inklusif.
+ * DP (PARTIAL) ikut dihitung sebagai penjualan karena barang sudah
+ * diserahkan; sisa tagihannya tercatat terpisah sebagai piutang dan
+ * kas hanya bertambah sebesar uang yang diterima.
+ */
 fun paidSalesInRange(
     sales: List<SaleEntity>,
     startMillis: Long,
     endMillis: Long
 ): List<SaleEntity> =
-    sales.filter { it.createdAt in startMillis..endMillis && it.status == SaleStatuses.PAID }
+    sales.filter { it.createdAt in startMillis..endMillis && SaleStatuses.isSale(it.status) }
+
+/** Produk terlaris: qty terjual terbanyak; seri diurutkan nominal lalu nama. */
+fun sortTopProducts(stats: List<TopProductStat>): List<TopProductStat> =
+    stats.sortedWith(
+        compareByDescending<TopProductStat> { it.qtySold }
+            .thenByDescending { it.revenue }
+            .thenBy { it.name.lowercase() }
+    )
 
 fun computeProfitLossReport(
     periodLabel: String,
@@ -344,8 +363,19 @@ data class TenPosCoreData(
     val backupHistory: List<BackupHistoryEntity> = emptyList(),
     val promos: List<PromoEntity> = emptyList(),
     val customers: List<CustomerEntity> = emptyList(),
-    val coaAccounts: List<CoaAccountEntity> = emptyList()
-)
+    val coaAccounts: List<CoaAccountEntity> = emptyList(),
+    val salePayments: List<SalePaymentEntity> = emptyList(),
+    val productUnits: List<ProductUnitEntity> = emptyList()
+) {
+    fun paymentsForSale(saleId: Long): List<SalePaymentEntity> =
+        salePayments.filter { it.saleId == saleId }
+
+    val totalReceivable: Long
+        get() = sales.sumOf { it.remainingAmount }
+
+    val receivableSales: List<SaleEntity>
+        get() = sales.filter { it.status == SaleStatuses.PARTIAL }
+}
 
 data class ReceiptModalState(
     val saleWithItems: SaleWithItems,
@@ -370,8 +400,10 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         combine(repo.expenseCategories, repo.expenses, repo.cashEntries, repo.storeSettings, repo.backupHistory) { ec, e, ce, st, bh ->
             listOf(ec, e, ce, st, bh)
         },
-        combine(repo.promos, repo.customers, repo.coaAccounts) { pr, cu, coa ->
-            Triple(pr, cu, coa)
+        combine(
+            repo.promos, repo.customers, repo.coaAccounts, repo.salePayments, repo.productUnits
+        ) { pr, cu, coa, pay, units ->
+            listOf(pr, cu, coa, pay, units)
         }
     ) { first, second, third ->
         @Suppress("UNCHECKED_CAST")
@@ -386,9 +418,11 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             cashEntries = second[2] as List<CashEntryEntity>,
             settings = (second[3] as StoreSettingsEntity?) ?: StoreSettingsEntity(),
             backupHistory = second[4] as List<BackupHistoryEntity>,
-            promos = third.first,
-            customers = third.second,
-            coaAccounts = third.third
+            promos = third[0] as List<PromoEntity>,
+            customers = third[1] as List<CustomerEntity>,
+            coaAccounts = third[2] as List<CoaAccountEntity>,
+            salePayments = third[3] as List<SalePaymentEntity>,
+            productUnits = third[4] as List<ProductUnitEntity>
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TenPosCoreData())
 
@@ -609,7 +643,7 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                     revenue = items.sumOf { it.subtotal }
                 )
             }
-            .sortedByDescending { it.revenue }
+            .let { sortTopProducts(it) }
             .take(5)
 
         // Bar chart buckets (up to 7 days)
@@ -659,7 +693,9 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             topProducts = topProducts,
             periodSales = periodSales,
             periodExpenses = periodExpenses,
-            totalDiscount = totalDiscount
+            totalDiscount = totalDiscount,
+            totalReceivable = data.totalReceivable,
+            receivableCount = data.receivableSales.size
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DashboardMetrics())
 
@@ -732,8 +768,9 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
 
     // --- Checkout & Receipts ---
     fun checkout(
-        paymentMethod: String,
-        paidAmount: Long,
+        payments: List<SalePaymentInput>,
+        cashTendered: Long,
+        isDp: Boolean,
         note: String,
         appliedDiscount: AppliedDiscount? = null,
         customerName: String? = null,
@@ -751,8 +788,16 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             ContactImportUtil.calculateDiscountAmount(subtotal, it.type, it.value)
         } ?: 0L
         val finalTotal = (subtotal - discountAmt).coerceAtLeast(0L)
-        if (paymentMethod == com.ihamzah.tenposlite.data.PaymentMethods.TUNAI && paidAmount < finalTotal) {
-            emitToast("Uang dibayar kurang dari total belanja.")
+        try {
+            com.ihamzah.tenposlite.data.CheckoutValidator.validatePayments(
+                payments, cashTendered, finalTotal, isDp
+            )
+        } catch (e: IllegalArgumentException) {
+            emitToast(e.message ?: "Pembayaran tidak valid.")
+            return
+        }
+        if (isDp && customerName.isNullOrBlank()) {
+            emitToast("Nama pelanggan wajib diisi untuk DP agar sisa tagihan tercatat.")
             return
         }
         _isCheckingOut.value = true
@@ -760,8 +805,9 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
             try {
                 val saleWithItems = repo.completeSale(
                     cartItems = items,
-                    paymentMethod = paymentMethod,
-                    paidAmount = paidAmount,
+                    payments = payments,
+                    cashTendered = cashTendered,
+                    isDp = isDp,
                     note = note,
                     appliedDiscount = appliedDiscount?.copy(
                         amount = discountAmt,
@@ -779,6 +825,29 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                 onSuccess()
             } catch (e: Exception) {
                 emitToast(e.message ?: "Gagal menyelesaikan transaksi.")
+            } finally {
+                _isCheckingOut.value = false
+            }
+        }
+    }
+
+    /** Lunasi sisa DP dari riwayat/detail transaksi. */
+    fun settleSale(
+        saleId: Long,
+        payments: List<SalePaymentInput>,
+        cashTendered: Long,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (_isCheckingOut.value) return
+        _isCheckingOut.value = true
+        viewModelScope.launch {
+            try {
+                val settled = repo.settleSale(saleId, payments, cashTendered)
+                _receiptModal.value = ReceiptModalState(settled, isCopy = true)
+                emitToast("Sisa DP ${settled.sale.invoiceNumber} berhasil dilunasi.")
+                onSuccess()
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal melunasi sisa DP.")
             } finally {
                 _isCheckingOut.value = false
             }
@@ -847,6 +916,22 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
     }
 
     fun saveProduct(product: ProductEntity, isNew: Boolean, onDone: () -> Unit = {}) {
+        saveProduct(product, isNew, imageUri = null, removeImage = false, context = null, onDone = onDone)
+    }
+
+    /**
+     * Simpan produk beserta gambar pilihan pengguna. Gambar disalin terkompresi
+     * ke penyimpanan internal (maks 512px) agar tetap tampil offline dan ikut
+     * backup; file lama yang diganti/dihapus dibersihkan.
+     */
+    fun saveProduct(
+        product: ProductEntity,
+        isNew: Boolean,
+        imageUri: Uri?,
+        removeImage: Boolean,
+        context: Context?,
+        onDone: () -> Unit = {}
+    ) {
         if (product.name.trim().isEmpty()) {
             emitToast("Nama produk wajib diisi.")
             return
@@ -857,7 +942,31 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         }
         viewModelScope.launch {
             try {
-                repo.saveProduct(product, isNew)
+                val previous = coreData.value.products.firstOrNull { it.id == product.id }
+                var imageKey = product.imageKey
+                if (removeImage) {
+                    imageKey = ""
+                }
+                if (imageUri != null && context != null) {
+                    val savedPath = withContext(Dispatchers.IO) {
+                        ImageUtil.compressAndSaveImage(
+                            context = context.applicationContext,
+                            sourceUri = imageUri,
+                            subFolder = "product_images",
+                            maxDimension = 512,
+                            quality = 75
+                        )
+                    }
+                    imageKey = savedPath
+                        ?: throw IllegalStateException("Gambar produk tidak bisa dibaca. Coba gambar lain.")
+                }
+                repo.saveProduct(product.copy(imageKey = imageKey), isNew)
+                val oldPath = previous?.imageKey.orEmpty()
+                if (oldPath.startsWith("/") && oldPath != imageKey) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { java.io.File(oldPath).delete() }
+                    }
+                }
                 emitToast(if (isNew) "Produk ditambahkan." else "Produk diperbarui.")
                 onDone()
             } catch (e: Exception) {
@@ -866,9 +975,39 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
         }
     }
 
+    // --- Satuan produk ---
+    fun addProductUnit(name: String, allowsDecimal: Boolean, onDone: (String?) -> Unit = {}) {
+        viewModelScope.launch {
+            try {
+                val unit = repo.addProductUnit(name, allowsDecimal)
+                emitToast("Satuan '${unit.name}' ditambahkan.")
+                onDone(unit.name)
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal menambah satuan.")
+                onDone(null)
+            }
+        }
+    }
+
+    fun deleteProductUnit(unit: ProductUnitEntity) {
+        viewModelScope.launch {
+            try {
+                repo.deleteProductUnit(unit)
+                emitToast("Satuan '${unit.name}' dihapus.")
+            } catch (e: Exception) {
+                emitToast(e.message ?: "Gagal menghapus satuan.")
+            }
+        }
+    }
+
     fun deleteOrDeactivateProduct(product: ProductEntity) {
         viewModelScope.launch {
             val deleted = repo.deleteOrDeactivateProduct(product)
+            if (deleted && product.imageKey.startsWith("/")) {
+                withContext(Dispatchers.IO) {
+                    runCatching { java.io.File(product.imageKey).delete() }
+                }
+            }
             if (deleted) {
                 emitToast("Produk dihapus permanen.")
             } else {

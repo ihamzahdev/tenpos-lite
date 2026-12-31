@@ -19,7 +19,7 @@ object BackupValidator {
             data.categories.size, data.products.size, data.sales.size, data.saleItems.size,
             data.stockMovements.size, data.expenseCategories.size, data.expenses.size,
             data.cashEntries.size, data.backupHistory.size, data.promos.size,
-            data.customers.size, data.coaAccounts.size
+            data.customers.size, data.coaAccounts.size, data.salePayments.size, data.productUnits.size
         )
         require(counts.all { it <= MAX_RECORDS_PER_TABLE }) {
             "File cadangan berisi terlalu banyak data pada satu tabel."
@@ -54,6 +54,8 @@ object BackupValidator {
         requireUniqueIds("promo", data.promos) { it.id }
         requireUniqueIds("pelanggan", data.customers) { it.id }
         requireUniqueIds("akun COA", data.coaAccounts) { it.id }
+        requireUniqueIds("pembayaran", data.salePayments) { it.id }
+        requireUniqueIds("satuan", data.productUnits) { it.id }
 
         val invoices = data.sales.map { it.invoiceNumber.trim() }
         require(invoices.all { it.isNotEmpty() }) { "Nomor invoice di file cadangan kosong." }
@@ -97,6 +99,16 @@ object BackupValidator {
         require(data.coaAccounts.map { it.code.trim() }.toSet().size == data.coaAccounts.size) {
             "Kode akun COA di file cadangan duplikat."
         }
+        require(data.salePayments.all {
+            it.saleId in saleIds && it.amount > 0L &&
+                it.method in com.ihamzah.tenposlite.data.PaymentMethods.ALL
+        }) { "Rincian pembayaran di file cadangan tidak valid." }
+        require(data.productUnits.all { it.name.isNotBlank() }) {
+            "Satuan produk di file cadangan tidak valid."
+        }
+        require(
+            data.productUnits.map { it.name.trim().lowercase() }.toSet().size == data.productUnits.size
+        ) { "Satuan produk di file cadangan duplikat." }
         // productIds dipakai untuk memastikan mutasi stok produk yang masih ada konsisten;
         // mutasi produk terhapus tetap diterima sebagai riwayat audit.
         require(data.stockMovements.all { it.productId > 0L }) {

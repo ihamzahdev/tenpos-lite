@@ -16,6 +16,8 @@ class TenPosRepository(private val dao: TenPosDao) {
     val promos: Flow<List<PromoEntity>> = dao.observePromos()
     val customers: Flow<List<CustomerEntity>> = dao.observeCustomers()
     val coaAccounts: Flow<List<CoaAccountEntity>> = dao.observeCoaAccounts()
+    val salePayments: Flow<List<SalePaymentEntity>> = dao.observeSalePayments()
+    val productUnits: Flow<List<ProductUnitEntity>> = dao.observeProductUnits()
 
     suspend fun ensureSeeded() {
         TenPosDatabase.seedIfEmpty(dao)
@@ -23,8 +25,9 @@ class TenPosRepository(private val dao: TenPosDao) {
 
     suspend fun completeSale(
         cartItems: List<CartItem>,
-        paymentMethod: String,
-        paidAmount: Long,
+        payments: List<SalePaymentInput>,
+        cashTendered: Long,
+        isDp: Boolean,
         note: String,
         appliedDiscount: AppliedDiscount? = null,
         customerName: String? = null,
@@ -32,13 +35,46 @@ class TenPosRepository(private val dao: TenPosDao) {
     ): SaleWithItems {
         return dao.completeSaleAtomic(
             cartItems = cartItems,
-            paymentMethod = paymentMethod,
-            paidAmount = paidAmount,
+            payments = payments,
+            cashTendered = cashTendered,
+            isDp = isDp,
             note = note,
             appliedDiscount = appliedDiscount,
             customerName = customerName,
             customerPhone = customerPhone
         )
+    }
+
+    suspend fun settleSale(
+        saleId: Long,
+        payments: List<SalePaymentInput>,
+        cashTendered: Long
+    ): SaleWithItems = dao.settleSaleAtomic(saleId, payments, cashTendered)
+
+    // --- Satuan produk ---
+    suspend fun addProductUnit(name: String, allowsDecimal: Boolean): ProductUnitEntity {
+        val clean = name.trim().lowercase()
+        require(clean.isNotEmpty()) { "Nama satuan wajib diisi." }
+        require(clean.length <= 20) { "Nama satuan maksimal 20 karakter." }
+        val existing = dao.getAllProductUnits()
+        require(existing.none { it.name.equals(clean, ignoreCase = true) }) {
+            "Satuan '$clean' sudah ada."
+        }
+        val id = dao.insertProductUnit(
+            ProductUnitEntity(name = clean, allowsDecimal = allowsDecimal, isDefault = false)
+        )
+        return ProductUnitEntity(id = id, name = clean, allowsDecimal = allowsDecimal, isDefault = false)
+    }
+
+    suspend fun deleteProductUnit(unit: ProductUnitEntity) {
+        val fresh = dao.getProductUnitById(unit.id)
+            ?: throw IllegalStateException("Satuan tidak ditemukan.")
+        require(!fresh.isDefault) { "Satuan bawaan tidak bisa dihapus." }
+        val usedBy = dao.countProductsWithUnit(fresh.name)
+        require(usedBy == 0) {
+            "Satuan '${fresh.name}' masih dipakai $usedBy produk. Ganti satuan produk itu dulu."
+        }
+        dao.deleteProductUnit(fresh)
     }
 
     suspend fun voidSale(saleId: Long, reason: String, approvedBy: String? = "Owner") {
@@ -48,7 +84,8 @@ class TenPosRepository(private val dao: TenPosDao) {
     suspend fun getSaleWithItems(saleId: Long): SaleWithItems? {
         val sale = dao.getSaleById(saleId) ?: return null
         val items = dao.getItemsForSale(saleId)
-        return SaleWithItems(sale, items)
+        val payments = dao.getPaymentsForSale(saleId)
+        return SaleWithItems(sale, items, payments)
     }
 
     suspend fun saveCategory(name: String, existingId: Long = 0L) {
@@ -280,7 +317,9 @@ class TenPosRepository(private val dao: TenPosDao) {
             backupHistory = dao.getAllBackupHistory(),
             promos = dao.getAllPromos(),
             customers = dao.getAllCustomers(),
-            coaAccounts = dao.getAllCoaAccounts()
+            coaAccounts = dao.getAllCoaAccounts(),
+            salePayments = dao.getAllSalePayments(),
+            productUnits = dao.getAllProductUnits()
         )
     }
 
@@ -315,7 +354,9 @@ class TenPosRepository(private val dao: TenPosDao) {
             backupHistories = data.backupHistory,
             promos = data.promos,
             customers = data.customers,
-            coaAccounts = data.coaAccounts.ifEmpty { DefaultCoaSeed.accounts() },
+            coaAccounts = mergeDefaultCoa(data.coaAccounts),
+            salePayments = data.salePayments.ifEmpty { synthesizePayments(data.sales) },
+            productUnits = mergeDefaultUnits(data.productUnits, data.products),
             restoreLog = log
         )
     }
@@ -335,11 +376,52 @@ data class BackupPayloadData(
     val promos: List<PromoEntity> = emptyList(),
     val customers: List<CustomerEntity> = emptyList(),
     val coaAccounts: List<CoaAccountEntity> = emptyList(),
+    val salePayments: List<SalePaymentEntity> = emptyList(),
+    val productUnits: List<ProductUnitEntity> = emptyList(),
     /** Gambar ter-embed: kunci = path asal, nilai = base64 isi file. */
     val embeddedImages: Map<String, String> = emptyMap()
 ) {
     fun totalRecordCount(): Int =
         categories.size + products.size + sales.size + saleItems.size +
             stockMovements.size + expenseCategories.size + expenses.size +
-            cashEntries.size + 1 + backupHistory.size + promos.size + customers.size + coaAccounts.size
+            cashEntries.size + 1 + backupHistory.size + promos.size + customers.size + coaAccounts.size +
+            salePayments.size + productUnits.size
+}
+
+/** Backup lama tanpa rincian pembayaran: buat baris dari penjualan lama. */
+internal fun synthesizePayments(sales: List<SaleEntity>): List<SalePaymentEntity> =
+    sales.filter {
+        it.totalAmount > 0L && it.paidAmount > 0L && it.paymentMethod in PaymentMethods.ALL
+    }.map {
+        SalePaymentEntity(
+            saleId = it.id,
+            method = it.paymentMethod,
+            amount = it.paidAmount.coerceAtMost(it.totalAmount),
+            kind = PaymentKinds.FULL,
+            createdAt = it.createdAt
+        )
+    }
+
+/** Pastikan COA bawaan (termasuk piutang/hutang/modal) ada tanpa duplikat kode. */
+internal fun mergeDefaultCoa(existing: List<CoaAccountEntity>): List<CoaAccountEntity> {
+    if (existing.isEmpty()) return DefaultCoaSeed.accounts()
+    val codes = existing.map { it.code }.toSet()
+    return existing + DefaultCoaSeed.accounts().filter { it.code !in codes }
+}
+
+/** Pastikan satuan bawaan + satuan yang dipakai produk ada tanpa duplikat. */
+internal fun mergeDefaultUnits(
+    existing: List<ProductUnitEntity>,
+    products: List<ProductEntity>
+): List<ProductUnitEntity> {
+    val byName = LinkedHashMap<String, ProductUnitEntity>()
+    existing.forEach { byName[it.name.lowercase()] = it }
+    DefaultUnitSeed.units().forEach { byName.putIfAbsent(it.name.lowercase(), it) }
+    products.map { it.unit.trim() }.filter { it.isNotEmpty() }.distinct().forEach { unit ->
+        byName.putIfAbsent(
+            unit.lowercase(),
+            ProductUnitEntity(name = unit, allowsDecimal = ProductUnits.allowsDecimal(unit), isDefault = false)
+        )
+    }
+    return byName.values.toList()
 }

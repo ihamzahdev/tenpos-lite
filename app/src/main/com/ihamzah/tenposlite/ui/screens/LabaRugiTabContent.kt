@@ -27,8 +27,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,7 +41,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ihamzah.tenposlite.data.CoaGroups
 import com.ihamzah.tenposlite.ui.components.SectionCard
+import com.ihamzah.tenposlite.ui.components.SelectableChip
 import com.ihamzah.tenposlite.ui.theme.BorderHairline
 import com.ihamzah.tenposlite.ui.theme.CardWhite
 import com.ihamzah.tenposlite.ui.theme.ForestGreen
@@ -74,11 +74,15 @@ fun LabaRugiTabContent(
 ) {
     var showZeroAccounts by remember { mutableStateOf(false) }
 
+    // Laba rugi hanya memuat Biaya Bahan (COGS) dan Operasional (OPEX);
+    // akun neraca (Aset/Hutang/Modal) disaring keluar secara defensif.
     val displayedCogs = remember(report.cogsLines, showZeroAccounts) {
-        if (showZeroAccounts) report.cogsLines else report.cogsLines.filter { it.amount > 0L }
+        val lines = report.cogsLines.filter { it.group == CoaGroups.COGS }
+        if (showZeroAccounts) lines else lines.filter { it.amount > 0L }
     }
     val displayedOpex = remember(report.opexLines, showZeroAccounts) {
-        if (showZeroAccounts) report.opexLines else report.opexLines.filter { it.amount > 0L }
+        val lines = report.opexLines.filter { it.group == CoaGroups.OPEX }
+        if (showZeroAccounts) lines else lines.filter { it.amount > 0L }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -108,8 +112,8 @@ fun LabaRugiTabContent(
                         Surface(
                             onClick = { onSelectMode(mode) },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (active) CardWhite else Color.Transparent,
-                            border = if (active) BorderStroke(1.dp, ForestGreen.copy(alpha = 0.28f)) else null,
+                            color = if (active) ForestGreen else CardWhite,
+                            border = BorderStroke(1.dp, if (active) ForestGreen else BorderHairline),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(54.dp)
@@ -121,18 +125,18 @@ fun LabaRugiTabContent(
                                 modifier = Modifier.padding(horizontal = 6.dp)
                             ) {
                                 Text(
-                                    text = mode.shortTitle,
+                                    text = if (active) "✓ ${mode.shortTitle}" else mode.shortTitle,
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (active) ForestGreen else TextSecondary,
+                                    color = if (active) Color.White else TextPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = mode.shortSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (active) ForestGreen.copy(alpha = 0.8f) else TextSecondary.copy(alpha = 0.75f),
+                                    color = if (active) MintSoft else TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -143,8 +147,8 @@ fun LabaRugiTabContent(
             }
             Text(
                 text = "Aktif: ${report.mode.fullLabel}",
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                color = TextSecondary,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = TextPrimary,
                 modifier = Modifier.padding(horizontal = 4.dp)
             )
         }
@@ -363,18 +367,17 @@ fun LabaRugiTabContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    "Tampilkan pos Rp0",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
+                    "Pos biaya bernilai Rp0",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary
                 )
-                Switch(
-                    checked = showZeroAccounts,
-                    onCheckedChange = { showZeroAccounts = it },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = ForestGreen
-                    ),
-                    modifier = Modifier.testTag("toggle_zero_coa_switch")
+                SelectableChip(
+                    label = "Tampilkan pos Rp0",
+                    selected = showZeroAccounts,
+                    onClick = { showZeroAccounts = !showZeroAccounts },
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("toggle_zero_coa_switch")
                 )
             }
             Spacer(Modifier.height(6.dp))

@@ -68,6 +68,11 @@ object EscPosUtil {
             writeLine("*** TRANSAKSI DIBATALKAN ***")
             writeRaw(CMD_BOLD_OFF)
         }
+        if (sale.status == SaleStatuses.PARTIAL) {
+            writeRaw(CMD_BOLD_ON)
+            writeLine("*** DP / BELUM LUNAS ***")
+            writeRaw(CMD_BOLD_OFF)
+        }
 
         // 3. Transaction Metadata
         writeRaw(CMD_ALIGN_LEFT)
@@ -104,7 +109,39 @@ object EscPosUtil {
         writeLine(twoColumns("TOTAL", Formatters.formatRupiah(sale.totalAmount), width))
         writeRaw(CMD_BOLD_OFF)
 
-        if (sale.paymentMethod == PaymentMethods.TUNAI) {
+        val needsPaymentDetail = sale.status == SaleStatuses.PARTIAL ||
+            sale.paymentMethod == PaymentMethods.SPLIT ||
+            sale.paymentMethod == PaymentMethods.DP ||
+            saleWithItems.payments.map { it.method }.distinct().size > 1
+        if (needsPaymentDetail) {
+            // Rincian per metode digabung agar struk 58/80mm tetap ringkas.
+            val breakdown = if (saleWithItems.payments.isNotEmpty()) {
+                saleWithItems.payments
+                    .groupBy { it.method }
+                    .map { (method, rows) -> PaymentMethods.label(method) to rows.sumOf { it.amount } }
+            } else if (sale.paymentMethod in PaymentMethods.ALL && sale.paidAmount > 0L) {
+                listOf(PaymentMethods.label(sale.paymentMethod) to sale.paidAmount)
+            } else {
+                emptyList()
+            }
+            breakdown.forEach { (label, amount) ->
+                writeLine(twoColumns("Bayar $label", Formatters.formatRupiah(amount), width))
+            }
+            val sudahDibayar = if (saleWithItems.payments.isNotEmpty()) {
+                saleWithItems.payments.sumOf { it.amount }
+            } else {
+                sale.paidAmount
+            }
+            writeLine(twoColumns("Sudah Dibayar", Formatters.formatRupiah(sudahDibayar), width))
+            if (sale.status == SaleStatuses.PARTIAL) {
+                writeRaw(CMD_BOLD_ON)
+                writeLine(twoColumns("Sisa Piutang", Formatters.formatRupiah(sale.remainingAmount), width))
+                writeRaw(CMD_BOLD_OFF)
+            }
+            if (sale.changeAmount > 0L) {
+                writeLine(twoColumns("Kembalian", Formatters.formatRupiah(sale.changeAmount), width))
+            }
+        } else if (sale.paymentMethod == PaymentMethods.TUNAI) {
             writeLine(twoColumns("Dibayar", Formatters.formatRupiah(sale.paidAmount), width))
             writeLine(twoColumns("Kembalian", Formatters.formatRupiah(sale.changeAmount), width))
         }

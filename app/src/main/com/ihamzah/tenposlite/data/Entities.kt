@@ -15,21 +15,83 @@ object ProductUnits {
     const val METER = "meter"
     val ALL = listOf(PCS, KG, LITER, METER)
 
+    // Satuan bawaan lama: hanya pcs yang bulat. Satuan custom membawa flag
+    // desimalnya sendiri di tabel product_units.
     fun allowsDecimal(unit: String): Boolean = unit != PCS
+}
+
+@Entity(tableName = "product_units", indices = [Index(value = ["name"], unique = true)])
+data class ProductUnitEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val allowsDecimal: Boolean = false,
+    val isDefault: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+object DefaultUnitSeed {
+    fun units(now: Long = System.currentTimeMillis()): List<ProductUnitEntity> = listOf(
+        ProductUnitEntity(name = ProductUnits.PCS, allowsDecimal = false, isDefault = true, createdAt = now),
+        ProductUnitEntity(name = ProductUnits.KG, allowsDecimal = true, isDefault = true, createdAt = now),
+        ProductUnitEntity(name = ProductUnits.LITER, allowsDecimal = true, isDefault = true, createdAt = now),
+        ProductUnitEntity(name = ProductUnits.METER, allowsDecimal = true, isDefault = true, createdAt = now)
+    )
 }
 
 object PaymentMethods {
     const val TUNAI = "TUNAI"
     const val QRIS = "QRIS"
     const val TRANSFER = "TRANSFER"
+    // Nilai ringkasan di sales.paymentMethod untuk transaksi multi-metode/DP.
+    const val SPLIT = "SPLIT"
+    const val DP = "DP"
+
+    val ALL = listOf(TUNAI, QRIS, TRANSFER)
 
     fun label(code: String): String = when (code) {
         TUNAI -> "Tunai"
         QRIS -> "QRIS Statis"
         TRANSFER -> "Transfer"
+        SPLIT -> "Split Payment"
+        DP -> "DP / Belum Lunas"
         else -> code
     }
+
+    fun channelOf(method: String): String =
+        if (method == TUNAI) CashChannels.TUNAI else CashChannels.NON_TUNAI
 }
+
+/** Satu baris pembayaran yang benar-benar diterima untuk sebuah penjualan. */
+@Entity(
+    tableName = "sale_payments",
+    indices = [Index(value = ["saleId"]), Index(value = ["createdAt"])]
+)
+data class SalePaymentEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val saleId: Long,
+    val method: String, // TUNAI, QRIS, TRANSFER
+    val amount: Long, // nominal terpakai (tunai sudah dikurangi kembalian)
+    val kind: String = PaymentKinds.FULL, // FULL, DP, PELUNASAN
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+object PaymentKinds {
+    const val FULL = "FULL"
+    const val DP = "DP"
+    const val PELUNASAN = "PELUNASAN"
+
+    fun label(code: String): String = when (code) {
+        DP -> "DP"
+        PELUNASAN -> "Pelunasan"
+        else -> "Lunas"
+    }
+}
+
+/** Input pembayaran dari checkout/pelunasan sebelum disimpan. */
+data class SalePaymentInput(
+    val method: String,
+    val amount: Long
+)
 
 object CashChannels {
     const val TUNAI = "TUNAI"
@@ -65,7 +127,17 @@ object CashEntryTypes {
 
 object SaleStatuses {
     const val PAID = "PAID"
+    const val PARTIAL = "PARTIAL" // DP diterima, sisa jadi piutang
     const val VOID = "VOID"
+
+    fun label(code: String): String = when (code) {
+        PARTIAL -> "DP / Belum Lunas"
+        VOID -> "Dibatalkan"
+        else -> "Lunas"
+    }
+
+    /** Penjualan yang barangnya sudah diserahkan (lunas maupun DP). */
+    fun isSale(code: String): Boolean = code == PAID || code == PARTIAL
 }
 
 object AccountModes {
@@ -123,13 +195,19 @@ object StockMovementTypes {
 }
 
 object CoaGroups {
+    const val ASSET = "ASSET"
+    const val LIABILITY = "LIABILITY"
+    const val EQUITY = "EQUITY"
     const val REVENUE = "REVENUE"
     const val COGS = "COGS"
     const val OPEX = "OPEX"
 
-    val ALL = listOf(REVENUE, COGS, OPEX)
+    val ALL = listOf(ASSET, LIABILITY, EQUITY, REVENUE, COGS, OPEX)
 
     fun label(code: String): String = when (code) {
+        ASSET -> "Aset"
+        LIABILITY -> "Kewajiban / Hutang"
+        EQUITY -> "Modal"
         REVENUE -> "Pendapatan"
         COGS -> "Biaya Bahan / Modal Produk"
         OPEX -> "Biaya Operasional"
@@ -137,6 +215,9 @@ object CoaGroups {
     }
 
     fun shortLabel(code: String): String = when (code) {
+        ASSET -> "Aset"
+        LIABILITY -> "Hutang"
+        EQUITY -> "Modal"
         REVENUE -> "Pendapatan"
         COGS -> "Biaya Bahan"
         OPEX -> "Operasional"
@@ -159,6 +240,10 @@ data class CoaAccountEntity(
 
 object DefaultCoaSeed {
     fun accounts(now: Long = System.currentTimeMillis()): List<CoaAccountEntity> = listOf(
+        // Aset, kewajiban, modal (neraca sederhana)
+        CoaAccountEntity(code = "1-101", name = "Piutang Usaha", group = CoaGroups.ASSET, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "2-101", name = "Hutang Usaha", group = CoaGroups.LIABILITY, isActive = true, createdAt = now),
+        CoaAccountEntity(code = "3-101", name = "Modal Awal Pemilik", group = CoaGroups.EQUITY, isActive = true, createdAt = now),
         // Pendapatan (REVENUE)
         CoaAccountEntity(code = "4-101", name = "Penjualan Produk", group = CoaGroups.REVENUE, isActive = true, createdAt = now),
         CoaAccountEntity(code = "4-102", name = "Pemasukan Lain-lain", group = CoaGroups.REVENUE, isActive = true, createdAt = now),
@@ -232,6 +317,10 @@ data class SaleEntity(
 ) {
     val effectiveSubtotal: Long
         get() = if (subtotalAmount > 0L) subtotalAmount else (totalAmount + discountAmount)
+
+    /** Sisa piutang untuk transaksi DP; 0 bila lunas/void. */
+    val remainingAmount: Long
+        get() = if (status == SaleStatuses.PARTIAL) (totalAmount - paidAmount).coerceAtLeast(0L) else 0L
 }
 
 @Entity(
@@ -474,7 +563,8 @@ data class BackupHistoryEntity(
 
 data class SaleWithItems(
     val sale: SaleEntity,
-    val items: List<SaleItemEntity>
+    val items: List<SaleItemEntity>,
+    val payments: List<SalePaymentEntity> = emptyList()
 )
 
 data class CartItem(

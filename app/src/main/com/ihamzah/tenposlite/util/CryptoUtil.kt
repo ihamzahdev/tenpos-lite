@@ -11,6 +11,8 @@ import com.ihamzah.tenposlite.data.CustomerEntity
 import com.ihamzah.tenposlite.data.ExpenseCategoryEntity
 import com.ihamzah.tenposlite.data.ExpenseEntity
 import com.ihamzah.tenposlite.data.ProductEntity
+import com.ihamzah.tenposlite.data.ProductUnitEntity
+import com.ihamzah.tenposlite.data.SalePaymentEntity
 import com.ihamzah.tenposlite.data.PromoEntity
 import com.ihamzah.tenposlite.data.SaleEntity
 import com.ihamzah.tenposlite.data.SaleItemEntity
@@ -536,6 +538,23 @@ object CryptoUtil {
                 })
             }
         })
+        put("sale_payments", JSONArray().apply {
+            d.salePayments.forEach {
+                put(JSONObject().apply {
+                    put("id", it.id); put("saleId", it.saleId); put("method", it.method)
+                    put("amount", it.amount); put("kind", it.kind); put("createdAt", it.createdAt)
+                })
+            }
+        })
+        put("product_units", JSONArray().apply {
+            d.productUnits.forEach {
+                put(JSONObject().apply {
+                    put("id", it.id); put("name", it.name)
+                    put("allowsDecimal", it.allowsDecimal); put("isDefault", it.isDefault)
+                    put("createdAt", it.createdAt)
+                })
+            }
+        })
         put("coa_accounts", JSONArray().apply {
             d.coaAccounts.forEach {
                 put(JSONObject().apply {
@@ -732,6 +751,25 @@ object CryptoUtil {
                 createdAt = it.optLong("createdAt")
             )
         } ?: emptyList()
+        val salePayments = json.optJSONArray("sale_payments")?.mapObj {
+            SalePaymentEntity(
+                id = it.getLong("id"),
+                saleId = it.getLong("saleId"),
+                method = it.getString("method"),
+                amount = it.getLong("amount"),
+                kind = it.optString("kind", "FULL"),
+                createdAt = it.optLong("createdAt")
+            )
+        } ?: emptyList()
+        val productUnits = json.optJSONArray("product_units")?.mapObj {
+            ProductUnitEntity(
+                id = it.getLong("id"),
+                name = it.getString("name"),
+                allowsDecimal = it.optBoolean("allowsDecimal", false),
+                isDefault = it.optBoolean("isDefault", false),
+                createdAt = it.optLong("createdAt")
+            )
+        } ?: emptyList()
         val embeddedImages = json.optJSONObject("embedded_images")?.let { obj ->
             val map = mutableMapOf<String, String>()
             val keys = obj.keys()
@@ -755,6 +793,8 @@ object CryptoUtil {
             promos = promos,
             customers = customers,
             coaAccounts = coaAccounts,
+            salePayments = salePayments,
+            productUnits = productUnits,
             embeddedImages = embeddedImages
         )
     }

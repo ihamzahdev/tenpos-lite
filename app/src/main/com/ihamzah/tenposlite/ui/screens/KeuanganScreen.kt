@@ -37,8 +37,6 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -72,10 +70,12 @@ import com.ihamzah.tenposlite.data.ExpenseCategoryEntity
 import com.ihamzah.tenposlite.data.ExpenseEntity
 import com.ihamzah.tenposlite.data.ExpenseItem
 import com.ihamzah.tenposlite.data.ExpenseItemCodec
+import com.ihamzah.tenposlite.data.SaleEntity
 import com.ihamzah.tenposlite.data.SaleWithItems
 import com.ihamzah.tenposlite.ui.components.AmountText
 import com.ihamzah.tenposlite.ui.components.KpiCard
 import com.ihamzah.tenposlite.ui.components.SectionCard
+import com.ihamzah.tenposlite.ui.components.SelectableChip
 import com.ihamzah.tenposlite.ui.components.TenPosHeader
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeSoft
 import com.ihamzah.tenposlite.ui.theme.AccentOrangeText
@@ -92,6 +92,8 @@ import com.ihamzah.tenposlite.ui.theme.StatusInfo
 import com.ihamzah.tenposlite.ui.theme.StatusInfoBg
 import com.ihamzah.tenposlite.ui.theme.StatusSuccess
 import com.ihamzah.tenposlite.ui.theme.StatusSuccessBg
+import com.ihamzah.tenposlite.ui.theme.StatusWarning
+import com.ihamzah.tenposlite.ui.theme.StatusWarningBg
 import com.ihamzah.tenposlite.ui.theme.SurfaceMuted
 import com.ihamzah.tenposlite.ui.theme.TextPrimary
 import com.ihamzah.tenposlite.ui.theme.TextSecondary
@@ -127,10 +129,12 @@ fun KeuanganScreen(
     var showIncomeDialog by remember { mutableStateOf(false) }
     var showMutationDialog by remember { mutableStateOf(false) }
     var selectedCashEntry by remember { mutableStateOf<CashEntryEntity?>(null) }
+    var selectedReceivableSale by remember { mutableStateOf<SaleEntity?>(null) }
 
-    LaunchedEffect(showScannerModal, showExpenseDialog, showIncomeDialog, showMutationDialog, selectedCashEntry) {
+    LaunchedEffect(showScannerModal, showExpenseDialog, showIncomeDialog, showMutationDialog, selectedCashEntry, selectedReceivableSale) {
         onModalVisibilityChanged(
-            showScannerModal || showExpenseDialog || showIncomeDialog || showMutationDialog || selectedCashEntry != null
+            showScannerModal || showExpenseDialog || showIncomeDialog || showMutationDialog ||
+                selectedCashEntry != null || selectedReceivableSale != null
         )
     }
 
@@ -191,6 +195,127 @@ fun KeuanganScreen(
                         badgeColor = StatusInfo,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            // Piutang Usaha (akun 1-101): sisa DP yang belum lunas
+            item {
+                val receivableSales = data.receivableSales
+                val piutangAccount = data.coaAccounts.firstOrNull { it.code == "1-101" }
+                val hutangAccount = data.coaAccounts.firstOrNull { it.code == "2-101" }
+                val modalAccount = data.coaAccounts.firstOrNull { it.code == "3-101" }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (data.totalReceivable > 0L) StatusWarningBg else CardWhite,
+                    border = BorderStroke(
+                        1.dp,
+                        if (data.totalReceivable > 0L) StatusWarning.copy(alpha = 0.45f) else BorderHairline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("receivable_summary_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "Piutang Usaha (1-101)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    if (receivableSales.isEmpty()) {
+                                        "Tidak ada DP yang belum lunas."
+                                    } else {
+                                        "${receivableSales.size} transaksi DP belum lunas"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Text(
+                                Formatters.formatRupiah(data.totalReceivable),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = if (data.totalReceivable > 0L) StatusWarning else TextPrimary
+                            )
+                        }
+                        receivableSales.take(5).forEach { sale ->
+                            Surface(
+                                onClick = { selectedReceivableSale = sale },
+                                shape = RoundedCornerShape(10.dp),
+                                color = CardWhite,
+                                border = BorderStroke(1.dp, BorderHairline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("receivable_row_${sale.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            sale.customerName?.takeIf { it.isNotBlank() } ?: "Tanpa nama pelanggan",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            sale.invoiceNumber,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
+                                            color = TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            "Sisa",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                        Text(
+                                            Formatters.formatRupiah(sale.remainingAmount),
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum"
+                                            ),
+                                            color = StatusWarning
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (receivableSales.size > 5) {
+                            Text(
+                                "+${receivableSales.size - 5} transaksi DP lainnya belum lunas.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        val neracaAccounts = listOfNotNull(piutangAccount, hutangAccount, modalAccount)
+                        if (neracaAccounts.isNotEmpty()) {
+                            Text(
+                                "Akun neraca: " + neracaAccounts.joinToString(" • ") { "${it.code} ${it.name}" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
                 }
             }
 
@@ -297,20 +422,10 @@ fun KeuanganScreen(
                     listOf(null to "Semua", CashChannels.TUNAI to "Kas Tunai", CashChannels.NON_TUNAI to "QRIS / Transfer").forEach { (code, label) ->
                         val selected = channelFilter == code
                         item {
-                            FilterChip(
+                            SelectableChip(
+                                label = label,
                                 selected = selected,
                                 onClick = { channelFilter = code },
-                                label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ForestGreen,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = CardWhite
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = selected,
-                                    borderColor = BorderHairline
-                                ),
                                 modifier = Modifier.height(48.dp)
                             )
                         }
@@ -366,7 +481,8 @@ fun KeuanganScreen(
             matchedSale != null -> {
                 val saleWithItems = SaleWithItems(
                     sale = matchedSale,
-                    items = data.saleItems.filter { it.saleId == matchedSale.id }
+                    items = data.saleItems.filter { it.saleId == matchedSale.id },
+                    payments = data.paymentsForSale(matchedSale.id)
                 )
                 SaleDetailModalDialog(
                     saleWithItems = saleWithItems,
@@ -395,6 +511,21 @@ fun KeuanganScreen(
                 )
             }
         }
+    }
+
+    selectedReceivableSale?.let { sale ->
+        SaleDetailModalDialog(
+            saleWithItems = SaleWithItems(
+                sale = sale,
+                items = data.saleItems.filter { it.saleId == sale.id },
+                payments = data.paymentsForSale(sale.id)
+            ),
+            settings = data.settings,
+            customers = data.customers,
+            onDismiss = { selectedReceivableSale = null },
+            onOpenReceipt = onReprintSale,
+            onNotify = onNotify
+        )
     }
 
     if (showScannerModal) {
@@ -447,6 +578,7 @@ fun KeuanganScreen(
 
     if (showMutationDialog) {
         CashMutationDialog(
+            coaAccounts = data.coaAccounts,
             onDismiss = { showMutationDialog = false },
             onCapitalIn = { amt, ch, desc -> onRecordCapitalIn(amt, ch, desc); showMutationDialog = false },
             onOwnerDraw = { amt, ch, desc -> onRecordOwnerDraw(amt, ch, desc); showMutationDialog = false },
@@ -618,33 +750,47 @@ private fun ManualExpenseDialog(
                     TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) { Text("Tutup") }
                 }
 
+                Text("Nominal Total", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter(Char::isDigit) },
                     label = { Text("Nominal Total (Rp)") },
                     prefix = { Text("Rp") },
+                    supportingText = {
+                        val parsed = Formatters.parseRupiahInput(amountText) ?: 0L
+                        if (parsed > 0L) {
+                            Text(
+                                Formatters.formatRupiah(parsed),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = ForestGreen
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Sumber Dana", style = MaterialTheme.typography.labelLarge)
+                Text("Sumber Dana", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(CashChannels.TUNAI to "Kas Tunai", CashChannels.NON_TUNAI to "QRIS/Transfer").forEach { (code, lbl) ->
-                        FilterChip(
+                        SelectableChip(
+                            label = lbl,
                             selected = channel == code,
                             onClick = { channel = code },
-                            label = { Text(lbl) },
                             modifier = Modifier.weight(1f).height(48.dp)
                         )
                     }
                 }
-                Text("Kategori Pengeluaran", style = MaterialTheme.typography.labelLarge)
+                Text("Kategori Pengeluaran", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(expenseCategories, key = { it.id }) { cat ->
-                        FilterChip(
+                        SelectableChip(
+                            label = cat.name,
                             selected = selectedCat?.id == cat.id,
                             onClick = { selectedCat = cat },
-                            label = { Text(cat.name) },
                             modifier = Modifier.height(48.dp)
                         )
                     }
@@ -859,21 +1005,36 @@ private fun SimpleCashFormDialog(
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Nominal", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter(Char::isDigit) },
                     label = { Text("Nominal (Rp)") },
                     prefix = { Text("Rp") },
+                    supportingText = {
+                        val parsed = Formatters.parseRupiahInput(amountText) ?: 0L
+                        if (parsed > 0L) {
+                            Text(
+                                Formatters.formatRupiah(parsed),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = ForestGreen
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Text("Kanal Kas", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(CashChannels.TUNAI to "Kas Tunai", CashChannels.NON_TUNAI to "QRIS/Transfer").forEach { (code, lbl) ->
-                        FilterChip(
+                        SelectableChip(
+                            label = lbl,
                             selected = channel == code,
                             onClick = { channel = code },
-                            label = { Text(lbl) },
                             modifier = Modifier.weight(1f).height(48.dp)
                         )
                     }
@@ -907,6 +1068,7 @@ private fun SimpleCashFormDialog(
 
 @Composable
 private fun CashMutationDialog(
+    coaAccounts: List<CoaAccountEntity> = emptyList(),
     onDismiss: () -> Unit,
     onCapitalIn: (Long, String, String) -> Unit,
     onOwnerDraw: (Long, String, String) -> Unit,
@@ -921,43 +1083,81 @@ private fun CashMutationDialog(
         onDismissRequest = onDismiss,
         title = { Text("Mutasi Kas") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Jenis Mutasi", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf("MODAL" to "Modal", "PRIVE" to "Pribadi", "TRANSFER" to "Transfer").forEach { (k, lbl) ->
-                        FilterChip(
+                    listOf(
+                        "MODAL" to "Modal Masuk",
+                        "PRIVE" to "Ambil Pribadi",
+                        "TRANSFER" to "Transfer Kas"
+                    ).forEach { (k, lbl) ->
+                        SelectableChip(
+                            label = lbl,
                             selected = mode == k,
                             onClick = { mode = k },
-                            label = { Text(lbl, maxLines = 1) },
                             modifier = Modifier.weight(1f).height(48.dp)
                         )
                     }
                 }
+                val modalAccount = coaAccounts.firstOrNull { it.code == "3-101" }
+                val modalAccountLabel = modalAccount?.let { "${it.code} ${it.name}" } ?: "3-101 Modal Awal Pemilik"
+                Text(
+                    when (mode) {
+                        "MODAL" -> "Uang pemilik masuk ke kas usaha. Tercatat ke akun modal $modalAccountLabel, bukan pendapatan."
+                        "PRIVE" -> "Uang kas diambil untuk keperluan pribadi pemilik. Mengurangi akun modal $modalAccountLabel, bukan biaya usaha."
+                        else -> "Pindahkan uang antara kas tunai dan QRIS/transfer. Total kas tidak berubah."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                Text("Nominal", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter(Char::isDigit) },
                     label = { Text("Nominal (Rp)") },
                     prefix = { Text("Rp") },
+                    supportingText = {
+                        val parsed = Formatters.parseRupiahInput(amountText) ?: 0L
+                        if (parsed > 0L) {
+                            Text(
+                                Formatters.formatRupiah(parsed),
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = ForestGreen
+                            )
+                        }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    if (mode == "TRANSFER") "Pindahkan Dari:" else "Kanal Kas:",
-                    style = MaterialTheme.typography.labelLarge
+                    if (mode == "TRANSFER") "Pindahkan Dari" else "Kanal Kas",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(CashChannels.TUNAI to "Kas Tunai", CashChannels.NON_TUNAI to "QRIS/Transfer").forEach { (code, lbl) ->
-                        FilterChip(
+                        SelectableChip(
+                            label = lbl,
                             selected = channel == code,
                             onClick = { channel = code },
-                            label = { Text(lbl) },
                             modifier = Modifier.weight(1f).height(48.dp)
                         )
                     }
                 }
                 if (mode == "TRANSFER") {
                     val dest = if (channel == CashChannels.TUNAI) "QRIS / Transfer" else "Kas Tunai"
-                    Text("→ Tujuan: $dest", style = MaterialTheme.typography.bodySmall, color = ForestGreen)
+                    Text(
+                        "Tujuan: $dest",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = ForestGreen
+                    )
                 }
                 OutlinedTextField(
                     value = note,

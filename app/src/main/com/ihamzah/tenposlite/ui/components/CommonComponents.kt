@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LocalCafe
 import androidx.compose.material.icons.rounded.LocalDrink
@@ -78,6 +79,7 @@ import com.ihamzah.tenposlite.ui.theme.SurfaceMuted
 import com.ihamzah.tenposlite.ui.theme.TextPrimary
 import com.ihamzah.tenposlite.ui.theme.TextSecondary
 import com.ihamzah.tenposlite.util.Formatters
+import java.io.File
 
 /** Live Indonesian thousand separator visual transformation (e.g. 22000 -> 22.000). */
 class ThousandSeparatorVisualTransformation : VisualTransformation {
@@ -108,6 +110,52 @@ class ThousandSeparatorVisualTransformation : VisualTransformation {
             }
         }
         return TransformedText(AnnotatedString(formatted), offsetMapping)
+    }
+}
+
+/**
+ * Chip pilihan dengan kontras jelas: terpilih = hijau brand penuh, teks putih,
+ * ikon centang; tidak terpilih = permukaan terang, teks gelap, border hairline.
+ */
+@Composable
+fun SelectableChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(999.dp),
+        color = if (selected) ForestGreen else CardWhite,
+        contentColor = if (selected) Color.White else TextPrimary,
+        border = BorderStroke(1.dp, if (selected) ForestGreen else BorderHairline)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                color = if (selected) Color.White else TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -355,6 +403,11 @@ fun ProductImageThumb(
         "img_prod_teh" -> R.drawable.img_prod_teh
         else -> null
     }
+    // Gambar pilihan pengguna disimpan sebagai path file lokal (diawali "/").
+    val localFile = remember(imageKey) {
+        if (imageKey.startsWith("/")) File(imageKey).takeIf { it.isFile } else null
+    }
+    var localLoadFailed by remember(imageKey) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -366,7 +419,15 @@ fun ProductImageThumb(
             .border(1.dp, BorderHairline.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
         contentAlignment = Alignment.Center
     ) {
-        if (drawableRes != null) {
+        if (localFile != null && !localLoadFailed) {
+            AsyncImage(
+                model = localFile,
+                contentDescription = productName,
+                onError = { localLoadFailed = true },
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else if (drawableRes != null) {
             val previewPainter = if (LocalInspectionMode.current) painterResource(drawableRes) else null
             AsyncImage(
                 model = drawableRes,

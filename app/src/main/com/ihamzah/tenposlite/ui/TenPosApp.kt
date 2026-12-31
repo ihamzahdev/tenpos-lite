@@ -380,12 +380,12 @@ private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
                         onUpdateCartQty = viewModel::updateCartQty,
                         onClearCart = viewModel::clearCart,
                         onCheckout = viewModel::checkout,
+                        onSettleSale = viewModel::settleSale,
                         onSaveCustomer = viewModel::saveCustomer,
                         onReprintSale = viewModel::openReprintReceipt,
                         onVoidSale = { id, reason -> viewModel.voidSale(id, reason, approvedBy = "Owner") },
                         onVoidSaleWithOwnerPin = viewModel::voidSaleWithOwnerPin,
                         onSwitchAccount = viewModel::logoutOrLockAccount,
-                        onSaveQuickProduct = { viewModel.saveProduct(it, isNew = true) },
                         onModalVisibilityChanged = { kasirModalOpen = it },
                         dayTickerMillis = dayTicker,
                         onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
@@ -438,7 +438,17 @@ private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
                         restoreNeedsPassphrase = restoreNeedsPassphrase,
                         onSaveCategory = viewModel::saveCategory,
                         onDeleteCategory = viewModel::deleteCategory,
-                        onSaveProduct = viewModel::saveProduct,
+                        onSaveProduct = { product, isNew, imageUri, removeImage ->
+                            viewModel.saveProduct(
+                                product = product,
+                                isNew = isNew,
+                                imageUri = imageUri,
+                                removeImage = removeImage,
+                                context = context
+                            )
+                        },
+                        onAddProductUnit = viewModel::addProductUnit,
+                        onDeleteProductUnit = viewModel::deleteProductUnit,
                         onDeleteOrDeactivateProduct = viewModel::deleteOrDeactivateProduct,
                         onToggleProductActive = viewModel::toggleProductActive,
                         onAdjustStock = viewModel::adjustStock,
@@ -467,7 +477,6 @@ private fun TenPosMainShell(viewModel: TenPosViewModel, activeRole: String) {
                         onDeleteCustomer = viewModel::deleteCustomer,
                         onImportCustomersFile = { uri, name -> viewModel.importCustomersFromFile(context, uri, name) },
                         hasSampleData = viewModel.hasSampleData(),
-                        onLoadSampleData = viewModel::loadSampleData,
                         onDeleteSampleData = viewModel::deleteSampleData,
                         onSaveCoaAccount = viewModel::saveCoaAccount,
                         onToggleCoaActive = viewModel::toggleCoaActive,

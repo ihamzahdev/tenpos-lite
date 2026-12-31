@@ -4,7 +4,7 @@
 
 Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yang berjalan secara lokal, tanpa server Tenta Core untuk transaksi sehari-hari.
 
-> **Status: Release Candidate (source), belum rilis publik.** Versi 1.1.3 sudah diuji di Samsung A04 Android 14: aplikasi berjalan lancar, setup usaha bagus, printer Bluetooth EPPos RPP02 PASS, dan cetak otomatis PASS. Versi 1.1.4 memperbaiki feedback uji tersebut (setup awal muncul lagi setelah aplikasi dibuka ulang, hitungan penjualan hari ini, backup tanpa kata sandi, checkout QRIS/Transfer lebih cepat, mode solo/tim, dan PIN bebas) dan masih perlu diuji ulang di HP fisik sebelum disebut stabil. Dukungan HP Android 8/RAM 2 GB sungguhan, OCR, restore nyata, dan APK release bertanda tangan belum terbukti penuh.
+> **Status: Release Candidate (source), belum rilis publik.** Versi 1.1.4 **lulus uji di Samsung A04** (setup usaha, printer Bluetooth EPPos RPP02, cetak otomatis, dan perbaikan feedback 1.1.3). Versi 1.1.5 mengerjakan review berikutnya di HP Android 10 RAM 4 GB: gambar produk, satuan custom, tampilan kasir grid/list, split payment, DP/piutang, COA modal awal/hutang/piutang, produk terlaris berdasarkan qty, perbaikan OCR nota minimarket satu baris, kontras tombol pilihan, menu Data Contoh hanya di onboarding, dan icon launcher yang tidak terpotong. Versi 1.1.5 masih perlu diuji ulang di HP fisik. Dukungan HP Android 8/RAM 2 GB sungguhan, OCR foto nota nyata, restore nyata, dan APK release bertanda tangan belum terbukti penuh.
 
 ## Persyaratan perangkat
 
@@ -13,14 +13,28 @@ Dikembangkan oleh **ihamzah & ai agen**. TenPOS Lite adalah aplikasi mandiri yan
 
 ## Fitur utama
 
-- Transaksi kasir, katalog produk, diskon, dan metode pembayaran lokal.
+- Transaksi kasir, katalog produk, diskon, dan metode pembayaran lokal: lunas tunai/QRIS/transfer, **split payment** (beberapa metode dalam satu transaksi), dan **DP** (bayar sebagian, sisa tercatat piutang dan bisa dilunasi dari riwayat).
+- Gambar produk dari galeri (disalin terkompresi ke penyimpanan internal, tampil offline di kasir grid/list dan kelola produk, ikut backup/restore) dan satuan produk yang bisa ditambah/dihapus (satuan bawaan tetap ada; satuan yang masih dipakai produk tidak bisa dihapus).
+- COA bawaan termasuk **Piutang Usaha, Hutang Usaha, dan Modal Awal Pemilik**; sisa DP tampil sebagai piutang. Produk terlaris diurutkan berdasarkan **qty terjual terbanyak**.
 - Pengelolaan stok, ringkasan keuangan, serta laporan laba-rugi.
 - Pemindaian nota melalui OCR ML Kit unbundled (model diunduh sekali lewat Google Play Services, lalu berjalan di perangkat); input manual selalu tersedia.
 - Backup/restore melalui pemilih berkas Android (*Storage Access Framework*), sehingga pengguna bisa menyimpan file cadangan JSON ke Google Drive pribadinya. Backup baru tidak memakai kata sandi dan tidak membawa PIN/hash PIN; setelah restore pengguna membuat PIN baru. File cadangan lama yang terenkripsi (`.posbackup`) tetap bisa dibuka dengan kata sandinya. Ini bukan sinkronisasi otomatis ke Google Drive, dan file cadangan berisi data usaha sehingga jangan dibagikan ke orang lain.
 - Checkout QRIS dan Transfer hanya pilihan metode pembayaran agar transaksi cepat selesai: tanpa gambar QRIS, nomor rekening, atau checklist penerimaan di layar checkout. Data QRIS/rekening di pengaturan tetap bisa disimpan untuk kebutuhan lain.
 - Dukungan cetak ke printer Bluetooth ESC/POS, bergantung kompatibilitas printer/perangkat.
-- Instalasi baru mulai kosong lewat onboarding: pengguna memilih usaha dijalankan sendiri (mode solo, cukup PIN pemilik) atau ada kasir/karyawan (mode tim, PIN Owner dan PIN Kasir). PIN bebas 4-6 digit, boleh mudah diingat, tetapi PIN Owner dan PIN Kasir tidak boleh sama agar peran bisa dibedakan. Tidak ada PIN bawaan dan tidak ada produk/rekening contoh yang terpasang otomatis. Produk contoh berlabel [Contoh] hanya dimuat bila dipilih.
+- Instalasi baru mulai kosong lewat onboarding: pengguna memilih usaha dijalankan sendiri (mode solo, cukup PIN pemilik) atau ada kasir/karyawan (mode tim, PIN Owner dan PIN Kasir). PIN bebas 4-6 digit, boleh mudah diingat, tetapi PIN Owner dan PIN Kasir tidak boleh sama agar peran bisa dibedakan. Tidak ada PIN bawaan dan tidak ada produk/rekening contoh yang terpasang otomatis. Produk contoh berlabel [Contoh] hanya ditawarkan saat setup awal/onboarding dan tidak dimuat otomatis; tidak ada menu Data Contoh di Manajemen. Pengguna lama yang sudah terlanjur punya data contoh tetap bisa menghapusnya dari Pengaturan Toko selama data contoh masih ada.
 - Slot promosi internal: **konfigurasi JSON masih contoh lokal**. Pengambilan konfigurasi jarak jauh dan SDK AdMob belum diimplementasikan.
+
+## Tampilan aplikasi
+
+Screenshot dari pengujian di HP Android 10 (data contoh/demo):
+
+| | | |
+|---|---|---|
+| ![Login](docs/screenshots/01-login.jpg)<br>Masuk sebagai Kasir atau Owner dengan PIN | ![Kasir](docs/screenshots/02-kasir.jpg)<br>Kasir: grid produk per kategori, penjualan hari ini | ![Checkout](docs/screenshots/03-checkout.jpg)<br>Checkout: diskon, Tunai/QRIS/Transfer, kembalian, pelanggan opsional |
+| ![Keuangan](docs/screenshots/04-keuangan.jpg)<br>Keuangan: saldo kas tunai & QRIS/transfer, scan nota, arus kas | ![Ringkasan](docs/screenshots/05-ringkasan.jpg)<br>Ringkasan: grafik penjualan vs pengeluaran, produk terlaris, ekspor | ![Laba Rugi](docs/screenshots/06-laba-rugi.jpg)<br>Laba Rugi mode HPP Produk |
+| ![Manajemen](docs/screenshots/07-manajemen.jpg)<br>Manajemen: produk, stok, pelanggan, printer, cadangan data | ![Produk](docs/screenshots/08-produk.jpg)<br>Kelola Produk & Kategori | ![Stok](docs/screenshots/09-stok.jpg)<br>Stok & koreksi stok |
+| ![Pelanggan](docs/screenshots/10-pelanggan.jpg)<br>Pelanggan: tambah manual atau impor kontak | ![Backup](docs/screenshots/11-backup.jpg)<br>Cadangkan & pulihkan ke Google Drive pribadi | ![Printer](docs/screenshots/12-printer.jpg)<br>Printer & struk Bluetooth 58/80mm |
+| ![Pengaturan PIN](docs/screenshots/13-pengaturan-pin.jpg)<br>Akun & PIN lokal mode tim Owner & Kasir | | |
 
 ## Unduh APK
 

@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.ihamzah.tenposlite.data.AccountModes
+import com.ihamzah.tenposlite.ui.components.SelectableChip
 import com.ihamzah.tenposlite.ui.theme.CanvasBg
 import com.ihamzah.tenposlite.ui.theme.ForestGreen
 import com.ihamzah.tenposlite.ui.theme.StatusError
@@ -111,16 +111,16 @@ fun OnboardingScreen(
             color = TextSecondary
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
+            SelectableChip(
+                label = "Saya sendiri",
                 selected = !isTeam,
                 onClick = { accountMode = AccountModes.SOLO },
-                label = { Text("Saya sendiri") },
                 modifier = Modifier.weight(1f).height(48.dp).testTag("onboarding_mode_solo")
             )
-            FilterChip(
+            SelectableChip(
+                label = "Ada kasir/karyawan",
                 selected = isTeam,
                 onClick = { accountMode = AccountModes.TIM },
-                label = { Text("Ada kasir/karyawan") },
                 modifier = Modifier.weight(1f).height(48.dp).testTag("onboarding_mode_tim")
             )
         }
@@ -164,26 +164,27 @@ fun OnboardingScreen(
             color = TextSecondary
         )
         Spacer(Modifier.height(4.dp))
-        Text("Mulai dengan data apa?", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+        Text("Data contoh (opsional)", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
+            SelectableChip(
+                label = "Mulai kosong",
                 selected = !useSampleData,
                 onClick = { useSampleData = false },
-                label = { Text("Mulai kosong") },
-                modifier = Modifier.weight(1f).height(48.dp)
+                modifier = Modifier.weight(1f).height(48.dp).testTag("onboarding_sample_off")
             )
-            FilterChip(
+            SelectableChip(
+                label = "Muat data contoh",
                 selected = useSampleData,
                 onClick = { useSampleData = true },
-                label = { Text("Mulai dengan contoh") },
-                modifier = Modifier.weight(1f).height(48.dp)
+                modifier = Modifier.weight(1f).height(48.dp).testTag("onboarding_sample_on")
             )
         }
         Text(
             text = if (useSampleData) {
-                "Produk contoh berlabel [Contoh] akan dimuat dan bisa dihapus sekaligus di Manajemen."
+                "Produk contoh berlabel [Contoh] akan dimuat untuk belajar. " +
+                    "Nanti bisa dihapus sekaligus di Pengaturan Toko."
             } else {
-                "Tidak ada produk contoh. Anda menambahkan produk sendiri setelah masuk."
+                "Pilihan awal: tanpa data contoh. Anda menambahkan produk sendiri setelah masuk."
             },
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
