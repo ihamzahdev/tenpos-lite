@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_tenpos_fg"
-        android:gravity="center" />
-</layer-list>
+<!-- Logo diberi inset 20% di semua sisi agar utuh di dalam safe zone
+     adaptive icon (lingkaran/squircle/rounded square). Inset drawable
+     dipakai karena sebagian launcher mengabaikan android:width/height
+     item layer-list sehingga foreground tampil full-canvas dan logo
+     terpotong mask. PNG sumber tidak diubah brand-nya, hanya diskala. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/ic_tenpos_fg"
+    android:insetLeft="20%"
+    android:insetTop="20%"
+    android:insetRight="20%"
+    android:insetBottom="20%" />

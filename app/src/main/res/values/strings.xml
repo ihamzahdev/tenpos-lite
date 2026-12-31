@@ -9,6 +9,5 @@
     <string name="error_invalid_price">Harga harus berupa angka lebih dari 0.</string>
     <string name="error_reason_required">Alasan wajib diisi.</string>
     <string name="error_negative_stock">Stok tidak mencukupi dan stok negatif dinonaktifkan di Pengaturan.</string>
-    <string name="error_passphrase_empty">Kata sandi cadangan minimal 6 karakter.</string>
-    <string name="error_backup_invalid">Gagal memulihkan: kata sandi salah atau file cadangan rusak.</string>
+    <string name="error_backup_invalid">Gagal memulihkan: file cadangan rusak atau kata sandi cadangan lama salah.</string>
 </resources>

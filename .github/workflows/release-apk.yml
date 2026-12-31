@@ -7,7 +7,7 @@ on:
   push:
     tags: ['v*']
 permissions:
-  contents: read
+  contents: write
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           bash ./gradlew :app:assembleRelease -PrequireReleaseSigning=true --stacktrace
-          if [[ ! -s app/build/outputs/apk/release/app-release.apk ]]; then
+          if [[ ! -s app/build/outputs/apk/release/tenposlite.apk ]]; then
             echo "::error::APK release signed tidak terbentuk."
             exit 1
           fi
@@ -88,16 +88,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK=app/build/outputs/apk/release/app-release.apk
+          APK=app/build/outputs/apk/release/tenposlite.apk
           APKSIGNER="$SDK_ROOT/build-tools/37.0.0/apksigner"
           AAPT2="$SDK_ROOT/build-tools/37.0.0/aapt2"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
           BADGING="$("$AAPT2" dump badging "$APK" | head -1)"
           echo "$BADGING"
-          PACKAGE="$(echo "$BADGING" | sed -n "s/.*name='\([^']*\)'.*/\1/p")"
+          PACKAGE="$(echo "$BADGING" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
           VERSION_CODE="$(echo "$BADGING" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")"
           VERSION_NAME="$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-          if [[ "$PACKAGE" != "com.ihamzah.tenposlite" ]]; then
+          if [[ "$PACKAGE" != "com.tenpos.lite" ]]; then
             echo "::error::Package tidak sesuai: $PACKAGE"
             exit 1
           fi
@@ -109,8 +109,9 @@ jobs:
             echo "::error::Tag $GITHUB_REF_NAME tidak cocok dengan versionName APK v$VERSION_NAME."
             exit 1
           fi
-          OUT="tenpos-lite-$VERSION_NAME.apk"
+          OUT="tenposlite.apk"
           cp "$APK" "$OUT"
+          unzip -p "$OUT" 'classes*.dex' | strings | grep -F 'com/tenpos/lite/MainActivity' 
           sha256sum "$OUT" > "$OUT.sha256"
           SIZE="$(stat -c%s "$OUT")"
           {
@@ -128,8 +129,33 @@ jobs:
       - name: Upload signed release APK dan checksum
         uses: actions/upload-artifact@v4
         with:
-          name: TenPOS-Lite-release-signed
+          name: TenPOS-Lite-signed
           path: |
-            tenpos-lite-*.apk
-            tenpos-lite-*.apk.sha256
+            tenposlite.apk
+            tenposlite.apk.sha256
           if-no-files-found: error
+
+      - name: Publish GitHub Release dari tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > release-notes.md <<'EOF'
+          TenPOS Lite 1.2.0 by Tenta Reka Digital.
+
+          Aplikasi kasir Android gratis dan offline-first untuk UMKM. Data usaha tersimpan lokal di perangkat.
+
+          Syarat perangkat: Android 8.0 atau lebih baru.
+          Package: com.tenpos.lite
+
+          Unduh tenposlite.apk, lalu izinkan instalasi dari browser/file manager bila Android meminta. Cadangkan data sebelum memperbarui aplikasi.
+          EOF
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" tenposlite.apk tenposlite.apk.sha256 --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" tenposlite.apk tenposlite.apk.sha256 \
+              --title "TenPOS Lite ${GITHUB_REF_NAME#v}" \
+              --notes-file release-notes.md
+          fi

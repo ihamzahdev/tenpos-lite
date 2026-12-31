@@ -47,11 +47,19 @@ jobs:
             'platform-tools' 'platforms;android-37.0' 'build-tools;37.0.0'
       - name: Unit tests
         run: bash ./gradlew :app:testDebugUnitTest --stacktrace
-      - name: Debug APK (uji internal, bukan untuk distribusi)
+      - name: APK uji internal (bukan rilis resmi)
         run: bash ./gradlew :app:assembleDebug --stacktrace
-      - name: Upload debug APK
+      - name: Verifikasi dan upload APK uji internal
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/tenposlite.apk
+          test -s "$APK"
+          unzip -p "$APK" 'classes*.dex' | strings | grep -F 'com/tenpos/lite/MainActivity'
+          echo "APK uji internal berisi MainActivity: $APK"
+      - name: Upload APK uji internal
         uses: actions/upload-artifact@v4
         with:
-          name: TenPOS-Lite-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: TenPOS-Lite
+          path: app/build/outputs/apk/debug/tenposlite.apk
           if-no-files-found: error

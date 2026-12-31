@@ -36,3 +36,7 @@ debug.keystore
 **/service-account*.json
 **/outputs/
 **/intermediates/
+# Signing, data pengguna, dan konfigurasi privat tidak boleh masuk repo publik
+*.posbackup
+keystore.properties
+signing.properties
