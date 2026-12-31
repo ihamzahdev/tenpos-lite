@@ -116,3 +116,23 @@ dependencies {
   androidTestImplementation(libs.androidx.runner)
   "ksp"(libs.androidx.room.compiler)
 }
+
+// Nama berkas APK final harus persis tenposlite.apk (artifact CI/rilis tanpa
+// nama debug). AGP 9 tidak mengekspos outputFileName pada Variant API publik,
+// jadi APK hasil assemble disalin ke nama final di folder output yang sama.
+// Release hanya menyalin app-release.apk (signed); APK unsigned tidak disalin
+// agar tidak pernah terlihat seperti rilis resmi.
+listOf(
+  Triple("Debug", "debug", "app-debug.apk"),
+  Triple("Release", "release", "app-release.apk"),
+).forEach { (taskSuffix, buildType, sourceName) ->
+  tasks.matching { it.name == "assemble$taskSuffix" }.configureEach {
+    doLast {
+      val apkDir = layout.buildDirectory.dir("outputs/apk/$buildType").get().asFile
+      val source = apkDir.resolve(sourceName)
+      if (source.exists()) {
+        source.copyTo(apkDir.resolve("tenposlite.apk"), overwrite = true)
+      }
+    }
+  }
+}
