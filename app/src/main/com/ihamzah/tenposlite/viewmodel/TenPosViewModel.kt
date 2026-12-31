@@ -1954,7 +1954,8 @@ class TenPosViewModel(private val repo: TenPosRepository) : ViewModel() {
                         totalRevenue = m.revenue,
                         totalExpenses = m.expenses,
                         estimatedProfit = m.estimatedGrossProfit,
-                        incompleteCost = m.hasIncompleteCostData
+                        incompleteCost = m.hasIncompleteCostData,
+                        salePayments = coreData.value.salePayments
                     )
                 }
                 withContext(Dispatchers.IO) {
