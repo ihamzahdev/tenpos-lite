@@ -128,12 +128,16 @@ androidComponents {
   onVariants { variant ->
     val variantName = variant.name.replaceFirstChar { it.uppercase() }
     val copyApk = tasks.register<Copy>("copyTenPosLiteApk$variantName") {
-      from(variant.artifacts.get(SingleArtifact.APK))
+      from(variant.artifacts.get(SingleArtifact.APK)) {
+        include("*.apk")
+        rename { "tenposlite.apk" }
+      }
       into(layout.buildDirectory.dir("outputs/apk/${variant.buildType}"))
-      rename { "tenposlite.apk" }
     }
-    tasks.named("assemble$variantName") {
-      dependsOn(copyApk)
+    tasks.configureEach {
+      if (name == "assemble$variantName") {
+        dependsOn(copyApk)
+      }
     }
   }
 }
