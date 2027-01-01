@@ -759,16 +759,17 @@
               <input id="inEmail" name="email" type="email" autocomplete="email" placeholder="email@contoh.com" />
               <p class="err">Alamat email tidak valid.</p>
             </div>
-            <button class="btn btn-orange" type="submit" style="width:100%;min-height:56px;font-size:1.05rem">
+            <button class="btn btn-orange" id="dlSubmit" type="submit" style="width:100%;min-height:56px;font-size:1.05rem">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5"/><path d="M4 19h16"/></svg>
-              Download Sekarang
+              <span id="dlSubmitText">Download Sekarang</span>
             </button>
+            <p class="form-note" id="dlStatus" role="status" aria-live="polite" style="text-align:center"></p>
             <p class="form-note" style="text-align:center">Gratis selamanya &middot; Android 8.0+ &middot; tanpa biaya bulanan. Email hanya untuk info update, tidak dijual ke pihak lain.</p>
           </form>
           <div class="form-success" id="formSuccess" role="status">
             <span class="ok"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span>
             <h4 id="successTitle">Terima kasih!</h4>
-            <p>Download TenPOS Lite dimulai. Kalau belum berjalan, ketuk tombol di bawah ini.</p>
+            <p id="successText">Download TenPOS Lite dimulai. Kalau belum berjalan, ketuk tombol di bawah ini.</p>
             <a class="btn btn-orange" href="https://github.com/ihamzahdev/tenpos-lite/releases/download/v1.2.0/tenposlite.apk" style="min-height:54px">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5"/><path d="M4 19h16"/></svg>
               Download APK
@@ -1181,15 +1182,28 @@
     }, {threshold: 0.3}).observe(galWrap);
   }
 
-  /* ----- Form download (mockup: validasi nama+email, lalu download) ----- */
+  /* ----- Form download: kirim nama+email, lalu download APK ----- */
   var form = document.getElementById('dlForm');
   var success = document.getElementById('formSuccess');
+  var submitBtn = document.getElementById('dlSubmit');
+  var submitText = document.getElementById('dlSubmitText');
+  var statusText = document.getElementById('dlStatus');
+  var apkUrl = 'https://github.com/ihamzahdev/tenpos-lite/releases/download/v1.2.0/tenposlite.apk';
+  var formEndpoint = 'https://script.google.com/macros/s/AKfycbxoegOLvEoeudnMS1EW1sTc-8-Q-1HhmiV_JFWwqQMWiWw0qEulwclCTz28NNu6hOzt/exec';
   function setInvalid(id, bad){
     document.getElementById(id).classList.toggle('invalid', bad);
     return !bad;
   }
+  function startDownload(){
+    var dl = document.createElement('a');
+    dl.href = apkUrl;
+    document.body.appendChild(dl);
+    dl.click();
+    dl.remove();
+  }
   form.addEventListener('submit', function(ev){
     ev.preventDefault();
+    if (submitBtn.disabled) return;
     var nama = document.getElementById('inNama').value.trim();
     var email = document.getElementById('inEmail').value.trim();
     var ok = true;
@@ -1200,15 +1214,26 @@
       if (firstBad) firstBad.focus();
       return;
     }
-    document.getElementById('successTitle').textContent = 'Terima kasih, ' + nama + '!';
-    form.style.display = 'none';
-    success.classList.add('show');
-    success.scrollIntoView({behavior: reduced ? 'auto' : 'smooth', block:'center'});
-    var dl = document.createElement('a');
-    dl.href = 'https://github.com/ihamzahdev/tenpos-lite/releases/download/v1.2.0/tenposlite.apk';
-    document.body.appendChild(dl);
-    dl.click();
-    dl.remove();
+    submitBtn.disabled = true;
+    submitText.textContent = 'Mengirim...';
+    statusText.textContent = 'Mengirim data, tunggu sebentar...';
+    fetch(formEndpoint, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: {'Content-Type': 'text/plain;charset=utf-8'},
+      body: JSON.stringify({nama: nama, email: email, sumber: 'landing-tenpos'})
+    }).then(function(){
+      document.getElementById('successTitle').textContent = 'Terima kasih, ' + nama + '!';
+      document.getElementById('successText').textContent = 'Download TenPOS Lite dimulai. Kalau belum berjalan, ketuk tombol di bawah ini.';
+    }).catch(function(){
+      document.getElementById('successTitle').textContent = 'Download siap';
+      document.getElementById('successText').textContent = 'Data belum berhasil terkirim, tetapi kamu tetap bisa download TenPOS Lite dengan tombol di bawah ini.';
+    }).finally(function(){
+      form.style.display = 'none';
+      success.classList.add('show');
+      success.scrollIntoView({behavior: reduced ? 'auto' : 'smooth', block:'center'});
+      startDownload();
+    });
   });
   ['inNama','inEmail'].forEach(function(id){
     var el = document.getElementById(id);
